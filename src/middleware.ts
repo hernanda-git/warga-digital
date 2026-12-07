@@ -74,7 +74,7 @@ function isApiRoute(pathname: string): boolean {
  *
  * WHAT IT DOES
  * ────────────
- * 1. Lets public pages and /api/auth/* through unconditionally.
+ * 1. Lets public paths and the signed WhatsApp callback through without a session.
  * 2. For every other request it reads the `wd_session` cookie and verifies
  *    the JWT signature using `jose` (no DB call — zero extra latency).
  * 3. Unauthenticated page requests  → 302 redirect to /auth/login.
@@ -109,6 +109,11 @@ function isApiRoute(pathname: string): boolean {
  */
 export async function middleware(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
+
+  // Meta authenticates at the callback itself, not with a resident session.
+  if (pathname === "/api/webhooks/whatsapp") {
+    return NextResponse.next();
+  }
 
   // ── 1. Unconditionally allowed prefixes ──────────────────────────────────
   for (const prefix of ALWAYS_ALLOW_PREFIXES) {
