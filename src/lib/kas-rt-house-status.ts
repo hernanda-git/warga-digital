@@ -20,6 +20,7 @@ import {
 } from "@/lib/constants/seed-ids";
 import {
   IPL_MONTHS_PER_YEAR,
+  designatedIplAmounts,
   iplMinorUnits,
   iplRupiah,
   isSettledByMonths,
@@ -34,7 +35,7 @@ export interface FetchHouseStatusesOptions {
   year?: number;
 }
 
-type IplReceipt = { amount: number | string; date: string; reference: string | null };
+type IplReceipt = { amount: number | string; date: string; reference: string | null; details: string | null };
 
 async function fetchIplReceipts(supabase: SupabaseClient, blocks: string[], year: number) {
   const pageSize = 500;
@@ -43,7 +44,7 @@ async function fetchIplReceipts(supabase: SupabaseClient, blocks: string[], year
   for (;;) {
     const page = supabase
       .from("kas_rt_transactions")
-      .select("id, amount, date, reference")
+      .select("id, amount, date, reference, details")
       .eq("tenant_id", DEFAULT_TENANT_ID)
       .eq("community_id", DEFAULT_COMMUNITY_ID)
       .eq("type", "income")
@@ -92,7 +93,7 @@ export async function fetchHouseStatusesWithOverrides(
     fetchIplReceipts(supabase, blokList, year),
     supabase
       .from("house_payment_overrides")
-      .select("id, house_id, credited_months, credited_month_numbers, reason, notes")
+      .select("id, house_id, credited_months, credited_month_numbers, reason, notes, marked_at")
       .eq("tenant_id", tenantId)
       .eq("community_id", communityId)
       .eq("year", year)
@@ -105,6 +106,7 @@ export async function fetchHouseStatusesWithOverrides(
   // ── Seed one entry per active house, keyed by blok ────────────────────────
   const houseMap = new Map<string, HouseTransactionStatus>();
   const cashByBlock = new Map<string, bigint[]>();
+  const receiptsByBlock = new Map<string, IplReceipt[]>();
 
   for (const h of houses) {
     if (!h.blok_rumah) continue;
@@ -123,6 +125,7 @@ export async function fetchHouseStatusesWithOverrides(
       overrideReason: override?.reason ?? null,
       overrideNotes: override?.notes ?? null,
       overrideId: override?.id ?? null,
+      overrideVersion: override?.marked_at ?? null,
       houseId: h.id,
     });
     cashByBlock.set(h.blok_rumah, Array.from({ length: IPL_MONTHS_PER_YEAR }, () => BigInt(0)));
@@ -138,6 +141,9 @@ export async function fetchHouseStatusesWithOverrides(
     const month = Number(tx.date.slice(5, 7)) - 1;
     if (!Number.isInteger(month) || month < 0 || month >= IPL_MONTHS_PER_YEAR) continue;
     postingTotals[month] += amount;
+    const blockReceipts = receiptsByBlock.get(tx.reference) ?? [];
+    blockReceipts.push(tx);
+    receiptsByBlock.set(tx.reference, blockReceipts);
   }
 
   // ── Settled flag is money + override credit; money totals stay untouched ──
@@ -145,11 +151,13 @@ export async function fetchHouseStatusesWithOverrides(
   for (const house of houseMap.values()) {
     const postingTotals = cashByBlock.get(house.blokRumah) ?? [];
     const total2026 = iplRupiah(postingTotals.reduce((sum, amount) => sum + amount, BigInt(0)));
+    const designated = designatedIplAmounts(receiptsByBlock.get(house.blokRumah) ?? []);
     statuses.push({
       ...house,
       total2026,
       monthlyStatuses: postingTotals.map(iplRupiah),
-      isSettled: isSettledByMonths(total2026, house.overrideMonthNumbers),
+      designatedIplAmounts: designated,
+      isSettled: isSettledByMonths(total2026, house.overrideMonthNumbers, designated),
     });
   }
 

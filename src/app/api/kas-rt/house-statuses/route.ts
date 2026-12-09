@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
 import { fetchHouseStatusesWithOverrides } from "@/lib/kas-rt-house-status";
+import { fetchKasRtPermissions } from "@/app/kas-rt/data";
 
 /**
  * GET /api/kas-rt/house-statuses
@@ -25,6 +26,10 @@ export async function GET(request: Request) {
       );
     }
 
+    const permissions = await fetchKasRtPermissions(session.userId);
+    if (!permissions.canSubmitTransaction) {
+      return NextResponse.json({ message: "Akses Status IPL terbatas untuk pengurus Kas RT." }, { status: 403 });
+    }
     const { searchParams } = new URL(request.url);
     const rawYear = parseInt(searchParams.get("year") ?? "", 10);
     const year =
@@ -35,7 +40,7 @@ export async function GET(request: Request) {
     const supabase = createServerClient();
     const statuses = await fetchHouseStatusesWithOverrides(supabase, { year });
 
-    return NextResponse.json(statuses);
+    return NextResponse.json(statuses, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("[kas-rt/house-statuses] GET failed:", error);
     return NextResponse.json(

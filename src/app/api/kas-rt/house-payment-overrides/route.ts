@@ -176,6 +176,13 @@ export async function POST(request: Request) {
     // A count is January-anchored and cannot express "NOV + DES" or "up to
     // October", so the UI sends the exact months. The count is derived from it
     // and kept as a convenience/summary field.
+    if (body.credited_month_numbers !== undefined && (
+      !Array.isArray(body.credited_month_numbers) || body.credited_month_numbers.length < 1 ||
+      body.credited_month_numbers.length > IPL_MONTHS_PER_YEAR ||
+      !body.credited_month_numbers.every((month) => Number.isInteger(month) && month >= 1 && month <= IPL_MONTHS_PER_YEAR)
+    )) {
+      return NextResponse.json({ message: "Pilih minimal satu bulan yang valid untuk penyesuaian." }, { status: 400 });
+    }
     const explicitMonths = normalizeMonthNumbers(body.credited_month_numbers);
     const legacyCount = body.credited_months ?? IPL_MONTHS_PER_YEAR;
 
@@ -292,7 +299,7 @@ export async function POST(request: Request) {
     if (existing) {
       return NextResponse.json(
         {
-          message: `Blok ${blokRumah} sudah ditandai lunas untuk tahun ${year}. Batalkan dulu bila ingin mengubah.`,
+          message: `Sudah ada penyesuaian aktif untuk Blok ${blokRumah} tahun ${year}. Muat ulang Status IPL, lalu buka Ubah penyesuaian.`,
         },
         { status: 409 },
       );
@@ -315,6 +322,9 @@ export async function POST(request: Request) {
       .select("id, house_id, year, credited_months, credited_month_numbers, reason, notes, is_active, marked_at")
       .single();
 
+    if (insertError?.code === "23505") {
+      return NextResponse.json({ message: "Penyesuaian sudah dibuat oleh pengurus lain. Muat ulang Status IPL." }, { status: 409 });
+    }
     if (insertError || !created) {
       console.error("[house-payment-overrides] insert failed:", insertError);
       return NextResponse.json(

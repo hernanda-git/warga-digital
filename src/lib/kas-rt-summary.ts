@@ -256,7 +256,7 @@ export async function fetchKasRtSummaryData({
   let paidHouses = 0;
   let overridePaidHouses = 0;
   for (const house of houseStatuses ?? []) {
-    const { status } = allocateIplMonths(house.total2026, house.overrideMonthNumbers)[targetMonth];
+    const { status } = allocateIplMonths(house.total2026, house.overrideMonthNumbers, house.designatedIplAmounts)[targetMonth];
     if (status === "full" || status === "credited") paidHouses++;
     if (status === "credited") overridePaidHouses++;
   }

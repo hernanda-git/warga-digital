@@ -15,15 +15,17 @@ import HouseStatusClient from "./HouseStatusClient";
 
 export default async function HouseStatusPage() {
   const session = await requireAuth();
+  const year = new Date().getFullYear();
 
-  const [communityName, permissions, statuses] = await Promise.all([
+  const [communityName, permissions] = await Promise.all([
     fetchKasRtCommunityInfo(),
     fetchKasRtPermissions(session.userId),
-    fetchKasRtHouseStatuses(),
   ]);
+  const statuses = permissions.canSubmitTransaction ? await fetchKasRtHouseStatuses(year) : [];
 
   return (
     <HouseStatusClient
+      year={year}
       communityName={communityName}
       canView={permissions.canSubmitTransaction}
       canManage={permissions.canSubmitTransaction}

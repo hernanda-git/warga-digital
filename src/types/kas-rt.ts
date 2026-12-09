@@ -182,6 +182,8 @@ export interface HouseTransactionStatus {
   /** Rupiah actually received in 2026 — real transactions only, never overrides. */
   total2026: number;
   monthlyStatuses: number[]; // 12 numbers, sums for Jan-Dec 2026
+  /** Cash assigned to explicit obligation months; distinct from posting-month totals. */
+  designatedIplAmounts?: number[];
   /**
    * Months credited by an active house_payment_override (0..12).
    * These raise the "Lunas" count and fill months visually, but never add money.
@@ -200,6 +202,8 @@ export interface HouseTransactionStatus {
   overrideNotes: string | null;
   /** Id of the active override row, so revoke needs no extra lookup. */
   overrideId: string | null;
+  /** Exact backend revision for edit/revoke preconditions. */
+  overrideVersion?: string | null;
   /** House id, needed to mark/revoke an override. */
   houseId: string | null;
 }

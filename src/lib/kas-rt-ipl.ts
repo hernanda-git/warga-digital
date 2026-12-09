@@ -87,16 +87,51 @@ export interface IplMonthAllocation {
   paidAmount: number;
 }
 
-/** Allocate cash from January onward, skipping months already covered by an override. */
+type IplReceiptPeriod = { amount: number | string; reference?: string | null; details?: string | null };
+
+const MONTH_ALIASES = ["jan januari", "feb februari", "mar maret", "apr april", "mei", "jun juni", "jul juli", "agu ags agt aug agustus", "sep sept september", "okt oktober", "nov november", "des desember"];
+const MONTH_BY_NAME = new Map(MONTH_ALIASES.flatMap((aliases, index) =>
+  aliases.split(" ").map((alias) => [alias, index + 1] as const),
+));
+
+/** Accept only a whole, amount-matched period, not month mentions in free text. */
+export function readIplReceiptMonths(receipt: IplReceiptPeriod): number[] {
+  const details = receipt.details?.trim().toLowerCase() ?? "";
+  const explicit = /^periode\s+ipl:\s*(.+)$/.exec(details);
+  const block = /^pembayaran\s+ipl\s+untuk\s+blok\s+(\S+)\s+(.+)$/.exec(details);
+  const legacy = block?.[1] === receipt.reference?.trim().toLowerCase() ? block?.[2] : undefined;
+  const list = explicit?.[1] ?? legacy;
+  if (!list) return [];
+  const tokens = list.trim().split(/\s*,\s*dan\s+|\s*(?:[,/+&]|\bdan\b)\s*|\s+/);
+  const months = tokens.map((token) => MONTH_BY_NAME.get(token) ?? 0);
+  if (months.length < (explicit ? 1 : 2) || months.includes(0) || new Set(months).size !== months.length ||
+    iplMinorUnits(receipt.amount) !== iplMinorUnits(months.length * IPL_MONTHLY_AMOUNT)) return [];
+  return months;
+}
+
+export function designatedIplAmounts(receipts: readonly IplReceiptPeriod[]): number[] {
+  const amounts = Array<number>(IPL_MONTHS_PER_YEAR).fill(0);
+  for (const receipt of receipts) {
+    for (const month of readIplReceiptMonths(receipt)) amounts[month - 1] += IPL_MONTHLY_AMOUNT;
+  }
+  return amounts;
+}
+
+/** Reserve explicitly paid months, then allocate only undesignated cash from January. */
 export function allocateIplMonths(
   realAmount: number,
   overrideMonthNumbers: readonly number[] | null | undefined,
+  designatedAmounts: readonly number[] = [],
 ): IplMonthAllocation[] {
   const credited = new Set(normalizeMonthNumbers(overrideMonthNumbers));
-  let installments = completeMonthsForAmount(realAmount);
-  let remainder = remainderForAmount(realAmount);
+  const remaining = realAmount - designatedAmounts.reduce((sum, amount) => sum + amount, 0);
+  let installments = completeMonthsForAmount(remaining);
+  let remainder = remainderForAmount(remaining);
   return Array.from({ length: IPL_MONTHS_PER_YEAR }, (_, i) => {
     const month = i + 1;
+    if ((designatedAmounts[i] ?? 0) >= IPL_MONTHLY_AMOUNT) {
+      return { month, status: "full", paidAmount: IPL_MONTHLY_AMOUNT };
+    }
     if (credited.has(month)) return { month, status: "credited", paidAmount: 0 };
     if (installments > 0) {
       installments--;
@@ -112,8 +147,9 @@ export function allocateIplMonths(
 export function coveredMonthNumbers(
   realAmount: number,
   overrideMonthNumbers: readonly number[] | null | undefined,
+  designatedAmounts?: readonly number[],
 ): number[] {
-  return allocateIplMonths(realAmount, overrideMonthNumbers)
+  return allocateIplMonths(realAmount, overrideMonthNumbers, designatedAmounts)
     .filter(({ status }) => status === "full" || status === "credited")
     .map(({ month }) => month);
 }
@@ -131,9 +167,10 @@ export function overrideOnlyMonthNumbers(
 export function isSettledByMonths(
   realAmount: number,
   overrideMonthNumbers: readonly number[] | null | undefined,
+  designatedAmounts?: readonly number[],
 ): boolean {
   return (
-    coveredMonthNumbers(realAmount, overrideMonthNumbers).length >=
+    coveredMonthNumbers(realAmount, overrideMonthNumbers, designatedAmounts).length >=
     IPL_MONTHS_PER_YEAR
   );
 }

@@ -46,7 +46,7 @@ export function HouseTransactionStatusCardVertical({
   };
 
   const { total2026, overrideMonthNumbers } = data;
-  const allocation = allocateIplMonths(total2026, overrideMonthNumbers);
+  const allocation = allocateIplMonths(total2026, overrideMonthNumbers, data.designatedIplAmounts);
 
   const creditedLabel = data.overrideReason
     ? data.overrideReason.replace(/_/g, " ").toLowerCase()
@@ -116,7 +116,7 @@ export function HouseTransactionStatusCardVertical({
               onClick={() => onAdjust?.(data)}
               className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100"
             >
-              Adjust
+              {data.overrideId ? "Ubah penyesuaian" : "Tambah penyesuaian"}
             </button>
           </div>
         )}

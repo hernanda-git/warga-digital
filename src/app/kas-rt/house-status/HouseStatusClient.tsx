@@ -19,6 +19,7 @@ type ActiveOverride = {
   credited_month_numbers: number[];
   reason: string | null;
   notes: string | null;
+  marked_at: string;
 };
 
 /** Apply a mutation response to one house without refetching the whole page. */
@@ -30,15 +31,17 @@ function applyOverride(
   return {
     ...house,
     overrideId: override?.id ?? null,
+    overrideVersion: override?.marked_at ?? null,
     overrideMonths: override?.credited_months ?? 0,
     overrideMonthNumbers: monthNumbers,
     overrideReason: override?.reason ?? null,
     overrideNotes: override?.notes ?? null,
-    isSettled: isSettledByMonths(house.total2026, monthNumbers),
+    isSettled: isSettledByMonths(house.total2026, monthNumbers, house.designatedIplAmounts),
   };
 }
 
 interface HouseStatusClientProps {
+  year: number;
   communityName: string;
   canView: boolean;
   canManage: boolean;
@@ -54,6 +57,7 @@ const REASON_OPTIONS = [
 ];
 
 export default function HouseStatusClient({
+  year,
   communityName,
   canView,
   canManage,
@@ -72,7 +76,7 @@ export default function HouseStatusClient({
   const [selectedMonths, setSelectedMonths] = useState<number[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const previewAllocation = dialogTarget
-    ? allocateIplMonths(dialogTarget.total2026, selectedMonths)
+    ? allocateIplMonths(dialogTarget.total2026, selectedMonths, dialogTarget.designatedIplAmounts)
     : [];
   const [formError, setFormError] = useState("");
 
@@ -80,7 +84,7 @@ export default function HouseStatusClient({
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/kas-rt/house-statuses");
+      const res = await fetch(`/api/kas-rt/house-statuses?year=${year}`, { cache: "no-store" });
       if (!res.ok) throw new Error("Gagal memuat data");
       const data = (await res.json()) as HouseTransactionStatus[];
       setStatuses(data);
@@ -89,17 +93,15 @@ export default function HouseStatusClient({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [year]);
 
   const openAdjust = useCallback((house: HouseTransactionStatus) => {
     setDialogTarget(house);
-    // Pre-select what this house currently has credited, so Adjust opens on the
-    // current state. Deselecting everything revokes the adjustment.
     setSelectedMonths(
       [...(house.overrideMonthNumbers ?? [])].sort((a, b) => a - b),
     );
     setReason(house.overrideReason ?? "PEMBEBASAN");
-    setNotes("");
+    setNotes(house.overrideNotes ?? "");
     setFormError("");
   }, []);
 
@@ -116,21 +118,22 @@ export default function HouseStatusClient({
     setFormError("");
   }, []);
 
-  const submitAdjust = useCallback(async () => {
+  const submitAdjust = useCallback(async (action: "save" | "revoke") => {
     if (!dialogTarget) return;
     setFormError("");
-
-    // No months selected = remove the adjustment (soft revoke, keeps audit).
-    if (selectedMonths.length === 0) {
-      if (!dialogTarget.overrideId) {
-        setFormError("Pilih minimal satu bulan yang ditanggung.");
-        return;
-      }
+    const { overrideId, overrideVersion } = dialogTarget;
+    if (overrideId && !overrideVersion) {
+      setFormError("Muat ulang Status IPL sebelum mengubah penyesuaian ini.");
+      return;
+    }
+    if (action === "revoke") {
+      if (!overrideId || !overrideVersion) return;
+      if (!window.confirm(`Batalkan penyesuaian IPL untuk Blok ${dialogTarget.blokRumah}? Transaksi kas tidak akan diubah.`)) return;
       setIsSubmitting(true);
       try {
         const houseId = dialogTarget.houseId;
         const res = await fetch(
-          `/api/kas-rt/house-payment-overrides/${dialogTarget.overrideId}`,
+          `/api/kas-rt/house-payment-overrides/${overrideId}?version=${encodeURIComponent(overrideVersion)}`,
           { method: "DELETE" },
         );
         const data = await res.json().catch(() => ({}));
@@ -156,26 +159,29 @@ export default function HouseStatusClient({
       return;
     }
 
-    if (!notes.trim() && !dialogTarget.overrideId) {
+    if (selectedMonths.length === 0) {
+      setFormError("Pilih minimal satu bulan. Untuk mencabut penyesuaian, gunakan tombol Batalkan penyesuaian.");
+      return;
+    }
+    if (!notes.trim()) {
       setFormError("Catatan wajib diisi agar penyesuaian dapat diaudit.");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/kas-rt/house-payment-overrides", {
-        method: "POST",
+      const endpoint = "/api/kas-rt/house-payment-overrides";
+      const res = await fetch(overrideId ? `${endpoint}/${overrideId}` : endpoint, {
+        method: overrideId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           house_id: dialogTarget.houseId,
           blok_rumah: dialogTarget.blokRumah,
-          year: new Date().getFullYear(),
+          year,
+          version: overrideVersion,
           credited_month_numbers: selectedMonths,
           reason,
-          notes:
-            notes.trim() ||
-            dialogTarget.overrideNotes ||
-            "Penyesuaian bulan oleh pengurus RT.",
+          notes: notes.trim(),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -188,6 +194,7 @@ export default function HouseStatusClient({
       if (houseId) {
         const override: ActiveOverride = {
           id: data.id,
+          marked_at: data.marked_at,
           credited_months: Number(data.credited_months ?? selectedMonths.length),
           credited_month_numbers:
             data.credited_month_numbers ?? selectedMonths,
@@ -212,6 +219,7 @@ export default function HouseStatusClient({
     selectedMonths,
     notes,
     reason,
+    year,
     closeDialog,
     refetch,
   ]);
@@ -333,7 +341,7 @@ export default function HouseStatusClient({
                 {communityName}
               </p>
               <h1 className="truncate text-lg font-extrabold leading-tight text-white">
-                Status Rumah 2026
+                Status Rumah {year}
               </h1>
             </div>
 
@@ -383,7 +391,7 @@ export default function HouseStatusClient({
               />
             </div>
             <p className="text-xs text-white/70 mt-1 text-center">
-              {Math.round(percentage)}% Progres Menuju Target 2026
+              {Math.round(percentage)}% Progres Menuju Target {year}
             </p>
             {overridePaidCount > 0 && (
               <p className="text-[10px] text-white/60 mt-1 text-center">
@@ -496,8 +504,8 @@ export default function HouseStatusClient({
                       <span className="material-symbols-outlined text-xs mr-1">
                         lightbulb
                       </span>
-                      Pembayaran mengisi bulan yang belum ditanggung, mulai
-                      dari Januari. Bulan sebagian belum dianggap lunas.
+                      Pembayaran dengan periode yang jelas masuk ke bulan yang disebut.
+                      Sisanya mengisi bulan yang belum ditanggung, mulai dari Januari.
                       Penyesuaian tidak menambah Total Dibayar.
                     </p>
                   </div>
@@ -513,12 +521,10 @@ export default function HouseStatusClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
             <h3 className="text-[15px] font-bold text-gray-900">
-              Adjust — Blok {dialogTarget.blokRumah}
+              {dialogTarget.overrideId ? "Ubah penyesuaian" : "Tambah penyesuaian"} — Blok {dialogTarget.blokRumah}
             </h3>
             <p className="mt-1.5 text-[12px] text-gray-500">
-              Pilih bulan yang ditanggung. Kosongkan semua pilihan untuk
-              membatalkan penyesuaian. Total Dibayar dan saldo kas tidak
-              berubah.
+              Pilih bulan yang ditanggung. Penyesuaian tidak mengubah transaksi maupun saldo kas.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -555,8 +561,7 @@ export default function HouseStatusClient({
                   })}
                 </div>
                 <p className="mt-1.5 text-[10px] text-gray-400">
-                  Pratinjau: pembayaran dialokasikan ke bulan yang tidak dipilih.
-                  Kosongkan semua pilihan untuk membatalkan penyesuaian.
+                  Pratinjau: pembayaran yang sudah menyebut periode tetap pada bulan asalnya.
                 </p>
               </div>
 
@@ -579,24 +584,40 @@ export default function HouseStatusClient({
 
               <div>
                 <label className="block text-[11px] font-medium text-gray-600 mb-1">
-                  Catatan{dialogTarget.overrideId ? "" : " (wajib)"}
+                  Catatan (wajib)
                 </label>
                 <textarea
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={3}
-                  placeholder="Contoh: dibebaskan berdasarkan rapat RT 12 Jan 2026"
+                  maxLength={2000}
+                  placeholder="Contoh: dibebaskan berdasarkan keputusan rapat RT"
                   className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
 
             {formError && (
-              <div className="mt-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[12px] text-red-700">
+              <div role="alert" className="mt-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[12px] text-red-700">
                 {formError}
+                {/muat ulang/i.test(formError) && (
+                  <button type="button" className="mt-2 block font-semibold underline" onClick={() => { closeDialog(); void refetch(); }}>
+                    Muat ulang data
+                  </button>
+                )}
               </div>
             )}
 
+            {dialogTarget.overrideId && (
+              <button
+                type="button"
+                onClick={() => void submitAdjust("revoke")}
+                disabled={isSubmitting}
+                className="mt-4 w-full rounded-xl border border-red-200 px-3 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                Batalkan penyesuaian
+              </button>
+            )}
             <div className="mt-5 flex gap-3">
               <button
                 type="button"
@@ -604,19 +625,15 @@ export default function HouseStatusClient({
                 disabled={isSubmitting}
                 className="flex-1 rounded-xl bg-gray-100 py-2.5 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50"
               >
-                Batal
+                Tutup
               </button>
               <button
                 type="button"
-                onClick={submitAdjust}
+                onClick={() => void submitAdjust("save")}
                 disabled={isSubmitting}
-                className={`flex-1 rounded-xl py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50 ${
-                  selectedMonths.length === 0 && dialogTarget.overrideId
-                    ? "bg-red-600 hover:bg-red-700"
-                    : "bg-amber-600 hover:bg-amber-700"
-                }`}
+                className="flex-1 rounded-xl bg-amber-600 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
               >
-                {isSubmitting ? "Menyimpan..." : "Adjust"}
+                {isSubmitting ? "Memproses..." : dialogTarget.overrideId ? "Simpan perubahan" : "Simpan penyesuaian"}
               </button>
             </div>
           </div>

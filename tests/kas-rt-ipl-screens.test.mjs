@@ -10,15 +10,15 @@ import * as ipl from "../src/lib/kas-rt-ipl.ts";
 // Execute the actual component and server code with a fixture at the DB/auth boundary.
 const require = createRequire(import.meta.url);
 const scope = { DEFAULT_TENANT_ID: "fixture-tenant", DEFAULT_COMMUNITY_ID: "fixture-rt" };
-function load(relative, aliases) {
+function load(relative, aliases, globals = {}) {
   const source = readFileSync(new URL(relative, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
     fileName: relative,
   });
   const mod = { exports: {} };
-  new Function("module", "exports", "require", outputText)(mod, mod.exports,
-    (id) => Object.hasOwn(aliases, id) ? aliases[id] : require(id));
+  new Function("module", "exports", "require", ...Object.keys(globals), outputText)(mod, mod.exports,
+    (id) => Object.hasOwn(aliases, id) ? aliases[id] : require(id), ...Object.values(globals));
   return mod.exports;
 }
 const credited = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -195,4 +195,113 @@ test("resident history preserves PostgreSQL timestamp ordering within the same m
     "@/lib/supabase/server": { createServerClient: () => fixtureDb({ kas_rt_transactions: receipts }) },
   });
   assert.deepEqual((await fetchIplTransactions("O23", 2026)).map(({ id }) => id), ["a-newer", "z-older"]);
+});
+
+test("a complete multi-month receipt period labels the paid months while keeping the correction separate", async () => {
+  const receipts = [
+    { ...rows[0], id: "cash-1", amount: 120_000, details: "Jan - catatan bebas" },
+    { ...rows[0], id: "cash-2", amount: 240_000, details: "Pembayaran IPL untuk blok O23 April,Mei" },
+    { ...rows[0], id: "cash-3", amount: 240_000, details: "Pembayaran IPL untuk blok O23 Juni dan Juli" },
+    { ...rows[0], id: "cash-4", amount: 360_000, details: "Pembayaran IPL untuk blok O23 Ags sep okt" },
+  ];
+  const correction = { ...overrides[0], credited_months: 2, credited_month_numbers: [11, 12] };
+  const db = fixtureDb({ kas_rt_transactions: receipts, houses, house_payment_overrides: [correction] });
+  const o23 = (await houseStatus.fetchHouseStatusesWithOverrides(db, { year: 2026 })).find(({ blokRumah }) => blokRumah === "O23");
+  assert.equal(o23.total2026, 960_000);
+  assert.deepEqual(o23.designatedIplAmounts.slice(7, 10), [120_000, 120_000, 120_000]);
+  const html = renderToStaticMarkup(createElement(houseCard.HouseTransactionStatusCardVertical, { data: o23 }));
+  assert.match(html, /SEP: Rp120000 \(lunas\)/);
+  assert.match(html, /OKT: Rp120000 \(lunas\)/);
+  assert.match(html, /NOV: ditanggung penyesuaian/);
+  assert.equal(o23.isSettled, false);
+});
+
+test("free-form, mismatched, posting month, and foreign-year notes do not specify a period", () => {
+  const defaults = { reference: "O23", amount: 240_000, details: "" };
+  for (const details of ["catatan: sep okt", "Pembayaran IPL untuk blok O9 sep okt", "Pembayaran IPL untuk blok O23 periode Sep", "Pembayaran IPL untuk blok O23 sep okt 2025", "Pembayaran IPL untuk blok O23 sep okt nov"]) {
+    assert.deepEqual(ipl.readIplReceiptMonths({ ...defaults, details }), []);
+  }
+  assert.deepEqual(ipl.readIplReceiptMonths({ ...defaults, amount: 120_000, details: "Periode IPL: Sep" }), [9]);
+});
+
+test("a comma followed by a conjunction separates months without creating an empty entry", () => {
+  for (const prefix of ["Periode IPL:", "Pembayaran IPL untuk blok O23"]) {
+    assert.deepEqual(ipl.readIplReceiptMonths({ reference: "O23", amount: 360_000, details: `${prefix} Ags, Sep, dan Okt` }), [8, 9, 10]);
+  }
+  assert.deepEqual(ipl.readIplReceiptMonths({ reference: "O23", amount: 360_000, details: "Periode IPL: Ags,,Sep,Okt" }), []);
+});
+
+test("house status server page does not load or serialize household data without Kas RT permission", async () => {
+  const { default: page } = load("../src/app/kas-rt/house-status/page.tsx", {
+    "../data": {
+      requireAuth: async () => ({ userId: "fixture-resident" }),
+      fetchKasRtCommunityInfo: async () => "Fixture",
+      fetchKasRtPermissions: async () => ({ canSubmitTransaction: false }),
+      fetchKasRtHouseStatuses: async () => { throw new Error("House data must not be read"); },
+    },
+    "./HouseStatusClient": { default: () => null },
+  });
+  const { props } = await page();
+  assert.equal(props.canView, false);
+  assert.deepEqual(props.initialStatuses, []);
+});
+
+test("house status refetch rejects residents before reading the household list", async () => {
+  const { GET } = load("../src/app/api/kas-rt/house-statuses/route.ts", {
+    "@/lib/auth/session": { getSessionFromCookie: async () => ({ userId: "fixture-resident" }) },
+    "@/app/kas-rt/data": { fetchKasRtPermissions: async () => ({ canSubmitTransaction: false }) },
+    "@/lib/supabase/server": { createServerClient: () => { throw new Error("House data must not be read"); } },
+    "@/lib/kas-rt-house-status": {},
+  });
+  assert.equal((await GET(new Request("http://localhost/api/kas-rt/house-statuses"))).status, 403);
+});
+
+test("edit dialog has separate save and explicitly confirmed revoke actions", async () => {
+  const house = {
+    blokRumah: "O23", houseId: "test-house", name: "Fixture", status: "PRIBADI", total2026: 240_000,
+    monthlyStatuses: Array(12).fill(0), isSettled: false, overrideId: "test-adjustment",
+    overrideMonths: 2, overrideMonthNumbers: [11, 12], overrideVersion: "2026-12-01T00:00:00+00:00",
+    overrideReason: "KOREKSI", overrideNotes: "Catatan lama",
+  };
+  const calls = [], state = [];
+  const Card = () => null;
+  let slot, confirm = false;
+  const { default: View } = load("../src/app/kas-rt/house-status/HouseStatusClient.tsx", {
+    ...libAliases,
+    react: { useState: (initial) => {
+      const i = slot++;
+      if (!(i in state)) state[i] = initial;
+      return [state[i], (action) => { state[i] = typeof action === "function" ? action(state[i]) : action; }];
+    }, useMemo: (fn) => fn(), useCallback: (fn) => fn },
+    "next/navigation": { useRouter: () => ({}) },
+    "@/components/kas-rt/HouseTransactionStatusCardVertical": { HouseTransactionStatusCardVertical: Card },
+  }, {
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      return new Response(JSON.stringify({ id: "test-adjustment", marked_at: house.overrideVersion }), { status: 200 });
+    }, window: { confirm: () => confirm },
+  });
+  function* all(node) {
+    if (Array.isArray(node)) { for (const child of node) yield* all(child); }
+    else if (node?.props) { yield node; yield* all(node.props.children); }
+  }
+  const render = () => { slot = 0; return [...all(View({ year: 2026, communityName: "Test RT", canView: true, canManage: true, initialStatuses: [house] }))]; };
+  const control = (label) => render().find((node) => node.type === "button" && node.props.children === label);
+  const open = () => render().find((node) => node.type === Card).props.onAdjust(house);
+  open();
+  assert.equal(render().find((node) => node.type === "textarea").props.value, "Catatan lama");
+  control("Simpan perubahan").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(calls[0][0], "/api/kas-rt/house-payment-overrides/test-adjustment");
+  assert.equal(calls[0][1].method, "PATCH");
+  assert.equal(JSON.parse(calls[0][1].body).version, house.overrideVersion);
+
+  open();
+  control("Batalkan penyesuaian").props.onClick();
+  assert.equal(calls.length, 1);
+  confirm = true;
+  control("Batalkan penyesuaian").props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(calls[1][1].method, "DELETE");
+  assert.equal(new URL(calls[1][0], "http://localhost").searchParams.get("version"), house.overrideVersion);
 });

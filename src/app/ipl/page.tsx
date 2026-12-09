@@ -6,7 +6,7 @@
  * monthly payment status, and renders the client component.
  */
 
-import { allocateIplMonths, totalIplReceipts } from "@/lib/kas-rt-ipl";
+import { allocateIplMonths, designatedIplAmounts, totalIplReceipts } from "@/lib/kas-rt-ipl";
 import { requireAuth, getUserIplHouse, fetchIplTransactions, fetchIplOverrideMonths } from "./data";
 import IplPageClient from "./IplPageClient";
 
@@ -38,7 +38,7 @@ export default async function IplPage() {
   const totalPaid = transactions ? totalIplReceipts(transactions) : null;
   const months = totalPaid === null || overrideMonths === null
     ? null
-    : allocateIplMonths(totalPaid, overrideMonths).map((entry) => ({
+    : allocateIplMonths(totalPaid, overrideMonths, designatedIplAmounts(transactions ?? [])).map((entry) => ({
         ...entry,
         name: MONTH_NAMES[entry.month - 1],
       }));
