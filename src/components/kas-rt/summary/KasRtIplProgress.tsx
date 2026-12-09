@@ -44,11 +44,11 @@ export function KasRtIplProgress({
   }
 
   return (
-    <div className="mx-4 rounded-xl bg-white p-4 shadow-sm" aria-label="Koleksi IPL">
+    <div className="mx-4 rounded-xl bg-white p-4 shadow-sm" aria-label="Status IPL bulan terpilih">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-sm font-bold text-gray-900">Koleksi IPL</p>
+          <p className="text-sm font-bold text-gray-900">Status IPL bulan terpilih</p>
           <p className="text-xs text-gray-500">
             {paidHouses} dari {totalHouses} rumah
           </p>
@@ -76,7 +76,7 @@ export function KasRtIplProgress({
       <div className="mt-2 flex items-center justify-between text-xs">
         <div className="flex items-center gap-1 text-gray-600">
           <CheckCircleIcon className="h-4 w-4 text-green-500" />
-          <span>{paidHouses} rumah sudah bayar</span>
+          <span>{paidHouses} rumah lunas</span>
         </div>
         <div className="text-gray-500">
           {totalHouses - paidHouses} rumah belum

@@ -8,7 +8,8 @@ import {
   DEFAULT_TENANT_ID,
   DEFAULT_COMMUNITY_ID,
 } from "@/lib/constants/seed-ids";
-import { IPL_MONTHS_PER_YEAR, normalizeMonthNumbers } from "@/lib/kas-rt-ipl";
+import { allocateIplMonths } from "@/lib/kas-rt-ipl";
+import { fetchHouseStatusesWithOverrides } from "@/lib/kas-rt-house-status";
 import type { KasRtSummaryResponse } from "@/types/kas-rt";
 
 function toDateInputValue(date: Date): string {
@@ -36,7 +37,7 @@ export async function fetchKasRtSummaryData({
   const targetYear = year;
   const targetMonth = month;
 
-  if (targetMonth < 0 || targetMonth > 11) {
+  if (!Number.isInteger(targetYear) || !Number.isInteger(targetMonth) || targetMonth < 0 || targetMonth > 11) {
     return null;
   }
 
@@ -83,14 +84,17 @@ export async function fetchKasRtSummaryData({
     : new Date(targetYear, 0, 1);
   const trendStartStr = toDateInputValue(trendStart);
 
-  const { data: allTx, error: txError } = await supabase
-    .from("kas_rt_transactions")
-    .select("type, amount, date, category, reference, is_shadow")
-    .eq("tenant_id", tenantId)
-    .eq("community_id", communityId)
-    .is("deleted_at", null)
-    .gte("date", trendStartStr)
-    .lte("date", selectedMonthEndStr);
+  const [{ data: allTx, error: txError }, houseStatuses] = await Promise.all([
+    supabase
+      .from("kas_rt_transactions")
+      .select("type, amount, date, category, reference, is_shadow")
+      .eq("tenant_id", tenantId)
+      .eq("community_id", communityId)
+      .is("deleted_at", null)
+      .gte("date", trendStartStr)
+      .lte("date", selectedMonthEndStr),
+    isFutureYear ? [] : fetchHouseStatusesWithOverrides(supabase, { year: targetYear }).catch(() => null),
+  ]);
 
   if (txError) {
     return null;
@@ -247,62 +251,23 @@ export async function fetchKasRtSummaryData({
     },
   );
 
-  const TOTAL_HOUSES = 85;
-  const iplCategory = "IPL";
-  const iplTx = selectedMonthTx.filter(
-    (tx) => tx.category === iplCategory && tx.type === "income",
-  );
-
-  const paidBlocks = new Set<string>();
-  for (const tx of iplTx) {
-    if (tx.reference && tx.reference.trim()) {
-      paidBlocks.add(tx.reference.trim());
-    }
+  // The obligation month can differ from the cash posting month. Use full-year
+  // allocations here and leave all cash flow calculations in their posting month.
+  let paidHouses = 0;
+  let overridePaidHouses = 0;
+  for (const house of houseStatuses ?? []) {
+    const { status } = allocateIplMonths(house.total2026, house.overrideMonthNumbers)[targetMonth];
+    if (status === "full" || status === "credited") paidHouses++;
+    if (status === "credited") overridePaidHouses++;
   }
-
-  // ── Active payment overrides credit months, never rupiah ─────────────────
-  // A block marked "lunas" through an override counts toward the paid
-  // percentage, but adds nothing to any money figure computed above.
-  // `paidHouses` is a union, so a block already paid this month adds nothing —
-  // `overridePaidHouses` is reported separately for that reason.
-  const overridePaidBlocks = new Set<string>();
-  if (!isFutureYear) {
-    const { data: overrideRows } = await supabase
-      .from("house_payment_overrides")
-      .select("credited_months, credited_month_numbers, houses!house_payment_overrides_house_id_fkey(blok_rumah)")
-      .eq("tenant_id", tenantId)
-      .eq("community_id", communityId)
-      .eq("year", targetYear)
-      .eq("is_active", true);
-
-    for (const row of overrideRows ?? []) {
-      const months = normalizeMonthNumbers(
-        (row as { credited_month_numbers?: number[] | null })
-          .credited_month_numbers ?? null,
-      );
-      const covered =
-        months.length > 0
-          ? months.length
-          : Number(row.credited_months ?? 0);
-      if (covered < IPL_MONTHS_PER_YEAR) continue;
-      const house = Array.isArray(row.houses) ? row.houses[0] : row.houses;
-      const blok = house?.blok_rumah?.trim();
-      if (blok) overridePaidBlocks.add(blok);
-    }
-  }
-
-  const allPaidBlocks = new Set<string>([...paidBlocks, ...overridePaidBlocks]);
-
-  const paidHouses = allPaidBlocks.size;
-  const iplPercentage =
-    TOTAL_HOUSES > 0 ? Math.round((paidHouses / TOTAL_HOUSES) * 100) : 0;
-
-  const iplCollection: KasRtSummaryResponse["iplCollection"] = {
-    totalHouses: TOTAL_HOUSES,
+  const totalHouses = houseStatuses?.length ?? 0;
+  const iplCollection: KasRtSummaryResponse["iplCollection"] = houseStatuses && {
+    totalHouses,
     paidHouses,
-    percentage: iplPercentage,
-    unpaidHouses: Array.from(allPaidBlocks),
-    overridePaidHouses: overridePaidBlocks.size,
+    percentage: totalHouses > 0 ? Math.round((paidHouses / totalHouses) * 100) : 0,
+    // Public-to-residents summary reports aggregates, not household debtor data.
+    unpaidHouses: [],
+    overridePaidHouses,
   };
 
   const daysWithTx = dailyBreakdown.length;

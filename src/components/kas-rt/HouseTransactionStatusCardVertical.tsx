@@ -1,11 +1,7 @@
 "use client";
 
 import { formatRupiah } from "@/lib/kas-rt-utils";
-import {
-  completeMonthsForAmount,
-  remainderForAmount,
-  overrideOnlyMonthNumbers,
-} from "@/lib/kas-rt-ipl";
+import { allocateIplMonths, IPL_MONTH_LABELS_ID } from "@/lib/kas-rt-ipl";
 import type { HouseTransactionStatus } from "@/types/kas-rt";
 
 interface HouseTransactionStatusCardVerticalProps {
@@ -45,74 +41,29 @@ export function HouseTransactionStatusCardVertical({
   canManage = false,
   onAdjust,
 }: HouseTransactionStatusCardVerticalProps) {
-  const monthLabels = [
-    "JAN",
-    "FEB",
-    "MAR",
-    "APR",
-    "MAY",
-    "JUN",
-    "JUL",
-    "AUG",
-    "SEP",
-    "OCT",
-    "NOV",
-    "DEC",
-  ];
-
-  // Generate initials from blokRumah (e.g., "ABCD1" -> "ABCD")
   const getInitials = (blok: string) => {
     return blok.toUpperCase().slice(0, 4);
   };
 
-  // ── Step-by-step fill: real money first, then override credit ────────────
   const { total2026, overrideMonthNumbers } = data;
-  const paidCompleteMonths = completeMonthsForAmount(total2026);
-  const paidRemainder = remainderForAmount(total2026);
-
-  // Months credited by the override but NOT covered by real money. These are
-  // the exact calendar months (e.g. NOV+DES), rendered distinctly so a waived
-  // month is never mistaken for cash received.
-  const creditedMonths = new Set(
-    overrideOnlyMonthNumbers(total2026, overrideMonthNumbers),
-  );
+  const allocation = allocateIplMonths(total2026, overrideMonthNumbers);
 
   const creditedLabel = data.overrideReason
     ? data.overrideReason.replace(/_/g, " ").toLowerCase()
     : "penyesuaian";
 
-  const getMonthButtonClass = (monthIndex: number) => {
-    // monthIndex is 0-based; month numbers are 1-based
-    const monthNumber = monthIndex + 1;
-    if (monthIndex < paidCompleteMonths) {
-      // Fully paid with real money
-      return "bg-app-primary text-white border-2 border-app-primary";
-    }
-    if (monthIndex === paidCompleteMonths && paidRemainder > 0) {
-      // Partially paid with real money
-      return "bg-app-primary-muted text-app-title border-2 border-app-primary-muted";
-    }
-    if (creditedMonths.has(monthNumber)) {
-      // Credited by an override: same fill as a paid month, so the year reads
-      // uniformly — only the border marks it as not backed by money.
-      return "bg-app-primary text-white border-2 border-dashed border-white";
-    }
-    return "bg-white border-2 border-gray-200 text-gray-400";
+  const monthClass = {
+    full: "bg-app-primary text-white border-2 border-app-primary",
+    partial: "bg-app-primary-muted text-app-title border-2 border-app-primary-muted",
+    credited: "bg-app-primary text-white border-2 border-dashed border-white",
+    unpaid: "bg-white border-2 border-gray-200 text-gray-400",
   };
 
-  const monthTitle = (monthIndex: number) => {
-    const monthNumber = monthIndex + 1;
-    const real = data.monthlyStatuses[monthIndex] ?? 0;
-    if (monthIndex < paidCompleteMonths) {
-      return `${monthLabels[monthIndex]}: ${formatRupiah(real)} (lunas)`;
-    }
-    if (monthIndex === paidCompleteMonths && paidRemainder > 0) {
-      return `${monthLabels[monthIndex]}: ${formatRupiah(real)} (sebagian)`;
-    }
-    if (creditedMonths.has(monthNumber)) {
-      return `${monthLabels[monthIndex]}: ditanggung penyesuaian (${creditedLabel})`;
-    }
-    return `${monthLabels[monthIndex]}: belum bayar`;
+  const monthTitle = ({ month, status, paidAmount }: (typeof allocation)[number]) => {
+    const label = IPL_MONTH_LABELS_ID[month].toUpperCase();
+    if (status === "credited") return `${label}: ditanggung penyesuaian (${creditedLabel})`;
+    if (status === "unpaid") return `${label}: belum bayar`;
+    return `${label}: ${formatRupiah(paidAmount)} (${status === "full" ? "lunas" : "sebagian"})`;
   };
 
   return (
@@ -142,16 +93,15 @@ export function HouseTransactionStatusCardVertical({
         {/* Monthly Status Buttons - Horizontally Scrollable */}
         <div className="overflow-x-auto scrollbar-hide -mx-1">
           <div className="flex gap-2 px-1 pb-1">
-            {Array.from({ length: 12 }).map((_, index) => (
+            {allocation.map((entry) => (
               <button
-                key={index}
+                key={entry.month}
                 type="button"
-                title={monthTitle(index)}
-                className={`shrink-0 w-12 h-8 flex items-center justify-center rounded-lg font-bold text-[9px] font-headline tracking-tighter transition-colors ${getMonthButtonClass(
-                  index,
-                )}`}
+                title={monthTitle(entry)}
+                aria-label={monthTitle(entry)}
+                className={`shrink-0 w-12 h-8 flex items-center justify-center rounded-lg font-bold text-[9px] font-headline tracking-tighter transition-colors ${monthClass[entry.status]}`}
               >
-                {monthLabels[index]}
+                {IPL_MONTH_LABELS_ID[entry.month].toUpperCase()}
               </button>
             ))}
           </div>

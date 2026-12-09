@@ -20,9 +20,10 @@ import {
 } from "@/lib/constants/seed-ids";
 import {
   IPL_MONTHS_PER_YEAR,
-  effectiveCoveredMonths,
+  iplMinorUnits,
+  iplRupiah,
   isSettledByMonths,
-  normalizeMonthNumbers,
+  resolveOverrideMonthNumbers,
 } from "@/lib/kas-rt-ipl";
 import type { HouseTransactionStatus } from "@/types/kas-rt";
 
@@ -33,12 +34,37 @@ export interface FetchHouseStatusesOptions {
   year?: number;
 }
 
-/**
- * Builds the per-house IPL status list for a year.
- *
- * Returns an empty array on any read failure so callers keep rendering a page
- * instead of throwing — matching the previous behaviour of both call sites.
- */
+type IplReceipt = { amount: number | string; date: string; reference: string | null };
+
+async function fetchIplReceipts(supabase: SupabaseClient, blocks: string[], year: number) {
+  const pageSize = 500;
+  const receipts: IplReceipt[] = [];
+  let afterId: string | undefined;
+  for (;;) {
+    const page = supabase
+      .from("kas_rt_transactions")
+      .select("id, amount, date, reference")
+      .eq("tenant_id", DEFAULT_TENANT_ID)
+      .eq("community_id", DEFAULT_COMMUNITY_ID)
+      .eq("type", "income")
+      .eq("category", "IPL")
+      .eq("is_shadow", false)
+      .is("deleted_at", null)
+      .gte("date", `${year}-01-01`)
+      .lt("date", `${year + 1}-01-01`)
+      .in("reference", blocks)
+      .order("id")
+      .limit(pageSize);
+    // A fixed receipt ID is not shifted by concurrent inserts or deletes.
+    const { data, error } = await (afterId ? page.gt("id", afterId) : page);
+    if (error) throw new Error("Gagal memuat transaksi IPL.");
+    receipts.push(...(data ?? []));
+    if (!data || data.length < pageSize) return receipts;
+    afterId = data[data.length - 1].id;
+  }
+}
+
+/** Shared annual IPL status for the house list, refetch API, and summary. */
 export async function fetchHouseStatusesWithOverrides(
   supabase: SupabaseClient,
   { year = new Date().getFullYear() }: FetchHouseStatusesOptions = {},
@@ -56,25 +82,14 @@ export async function fetchHouseStatusesWithOverrides(
     .eq("is_active", true)
     .order("blok_rumah");
 
-  if (housesError || !houses?.length) return [];
+  if (housesError) throw new Error("Gagal memuat daftar rumah untuk IPL.");
+  if (!houses?.length) return [];
 
   const blokList = houses.map((h) => h.blok_rumah).filter(Boolean);
   if (blokList.length === 0) return [];
 
-  const yearStart = `${year}-01-01`;
-  const yearEnd = `${year + 1}-01-01`;
-
-  const [txResult, overrideResult] = await Promise.all([
-    supabase
-      .from("kas_rt_transactions")
-      .select("amount, date, reference, is_shadow")
-      .eq("tenant_id", tenantId)
-      .eq("community_id", communityId)
-      .eq("is_shadow", false)
-      .is("deleted_at", null)
-      .gte("date", yearStart)
-      .lt("date", yearEnd)
-      .in("reference", blokList),
+  const [receipts, overrideResult] = await Promise.all([
+    fetchIplReceipts(supabase, blokList, year),
     supabase
       .from("house_payment_overrides")
       .select("id, house_id, credited_months, credited_month_numbers, reason, notes")
@@ -84,63 +99,17 @@ export async function fetchHouseStatusesWithOverrides(
       .eq("is_active", true),
   ]);
 
-  if (txResult.error) {
-    console.error(
-      "[kas-rt/house-status] transactions read failed:",
-      txResult.error,
-    );
-  }
-
-  const overrideByHouse = new Map<
-    string,
-    {
-      id: string;
-      credited_months: number;
-      credited_month_numbers: number[];
-      reason: string | null;
-      notes: string | null;
-    }
-  >();
-  if (!overrideResult.error) {
-    for (const row of overrideResult.data ?? []) {
-      const months = normalizeMonthNumbers(
-        (row as { credited_month_numbers?: number[] | null })
-          .credited_month_numbers ?? null,
-      );
-      overrideByHouse.set(row.house_id, {
-        id: row.id,
-        credited_months: Number(row.credited_months ?? 0),
-        // Fall back to the January-anchored count for rows written before the
-        // explicit-month column existed.
-        credited_month_numbers:
-          months.length > 0
-            ? months
-            : Array.from(
-                { length: Math.min(Number(row.credited_months ?? 0), IPL_MONTHS_PER_YEAR) },
-                (_, i) => i + 1,
-              ),
-        reason: row.reason ?? null,
-        notes: row.notes ?? null,
-      });
-    }
-  } else {
-    console.error(
-      "[kas-rt/house-status] overrides read failed:",
-      overrideResult.error,
-    );
-  }
+  if (overrideResult.error) throw new Error("Gagal memuat penyesuaian IPL.");
+  const overrideByHouse = new Map((overrideResult.data ?? []).map((row) => [row.house_id, row]));
 
   // ── Seed one entry per active house, keyed by blok ────────────────────────
-  const houseMap = new Map<
-    string,
-    HouseTransactionStatus & { _houseId: string }
-  >();
+  const houseMap = new Map<string, HouseTransactionStatus>();
+  const cashByBlock = new Map<string, bigint[]>();
 
   for (const h of houses) {
     if (!h.blok_rumah) continue;
     const override = overrideByHouse.get(h.id);
-    const overrideMonths = override?.credited_months ?? 0;
-    const overrideMonthNumbers = override?.credited_month_numbers ?? [];
+    const overrideMonthNumbers = resolveOverrideMonthNumbers(override?.credited_month_numbers, override?.credited_months);
 
     houseMap.set(h.blok_rumah, {
       blokRumah: h.blok_rumah,
@@ -148,48 +117,41 @@ export async function fetchHouseStatusesWithOverrides(
       status: (h.status as "PRIBADI" | "KONTRAKAN") ?? "PRIBADI",
       total2026: 0,
       monthlyStatuses: Array(IPL_MONTHS_PER_YEAR).fill(0),
-      overrideMonths,
+      overrideMonths: overrideMonthNumbers.length,
       overrideMonthNumbers,
       isSettled: isSettledByMonths(0, overrideMonthNumbers),
       overrideReason: override?.reason ?? null,
       overrideNotes: override?.notes ?? null,
       overrideId: override?.id ?? null,
       houseId: h.id,
-      _houseId: h.id,
     });
+    cashByBlock.set(h.blok_rumah, Array.from({ length: IPL_MONTHS_PER_YEAR }, () => BigInt(0)));
   }
 
-  // ── Real money only ───────────────────────────────────────────────────────
-  for (const tx of txResult.data ?? []) {
+  // Accumulate minor units; convert to rupiah at the existing response boundary.
+  for (const tx of receipts) {
     if (!tx.reference) continue;
-    const house = houseMap.get(tx.reference);
-    if (!house) continue;
-    const amount = Number(tx.amount);
-    if (!Number.isFinite(amount)) continue;
-    const month = new Date(tx.date).getMonth();
-    if (month < 0 || month >= IPL_MONTHS_PER_YEAR) continue;
-    house.total2026 += amount;
-    house.monthlyStatuses[month] += amount;
+    const postingTotals = cashByBlock.get(tx.reference);
+    if (!postingTotals) continue;
+    const amount = iplMinorUnits(tx.amount);
+    // A SQL DATE must not move across months in the host timezone.
+    const month = Number(tx.date.slice(5, 7)) - 1;
+    if (!Number.isInteger(month) || month < 0 || month >= IPL_MONTHS_PER_YEAR) continue;
+    postingTotals[month] += amount;
   }
 
   // ── Settled flag is money + override credit; money totals stay untouched ──
   const statuses: HouseTransactionStatus[] = [];
   for (const house of houseMap.values()) {
-    const { _houseId, ...rest } = house;
-    void _houseId;
+    const postingTotals = cashByBlock.get(house.blokRumah) ?? [];
+    const total2026 = iplRupiah(postingTotals.reduce((sum, amount) => sum + amount, BigInt(0)));
     statuses.push({
-      ...rest,
-      isSettled: isSettledByMonths(rest.total2026, rest.overrideMonthNumbers),
+      ...house,
+      total2026,
+      monthlyStatuses: postingTotals.map(iplRupiah),
+      isSettled: isSettledByMonths(total2026, house.overrideMonthNumbers),
     });
   }
 
   return statuses.sort((a, b) => a.blokRumah.localeCompare(b.blokRumah));
-}
-
-/**
- * Months a house has covered, combining real payments and override credit.
- * Exported so the UI can render the same fill the server computed.
- */
-export function coveredMonthsFor(house: HouseTransactionStatus): number {
-  return effectiveCoveredMonths(house.total2026, house.overrideMonths);
 }

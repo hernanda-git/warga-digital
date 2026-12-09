@@ -7,7 +7,7 @@ import { HouseTransactionStatusCardVertical } from "@/components/kas-rt/HouseTra
 import {
   IPL_ANNUAL_TARGET,
   IPL_MONTHS_PER_YEAR,
-  coveredMonthNumbers,
+  allocateIplMonths,
   IPL_MONTH_LABELS_ID,
   isSettledByMonths,
 } from "@/lib/kas-rt-ipl";
@@ -71,6 +71,9 @@ export default function HouseStatusClient({
   const [notes, setNotes] = useState("");
   const [selectedMonths, setSelectedMonths] = useState<number[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const previewAllocation = dialogTarget
+    ? allocateIplMonths(dialogTarget.total2026, selectedMonths)
+    : [];
   const [formError, setFormError] = useState("");
 
   const refetch = useCallback(async () => {
@@ -493,10 +496,9 @@ export default function HouseStatusClient({
                       <span className="material-symbols-outlined text-xs mr-1">
                         lightbulb
                       </span>
-                      Pembayaran diisi step-by-step dari Januari. Bulan
-                      berikutnya hanya akan berwarna jika bulan sebelumnya sudah
-                      lunas (≥ Rp120.000). Penyesuaian menambah bulan terbayar
-                      tanpa menambah Total Dibayar.
+                      Pembayaran mengisi bulan yang belum ditanggung, mulai
+                      dari Januari. Bulan sebagian belum dianggap lunas.
+                      Penyesuaian tidak menambah Total Dibayar.
                     </p>
                   </div>
                 </div>
@@ -528,12 +530,8 @@ export default function HouseStatusClient({
                   {IPL_MONTH_LABELS_ID.slice(1).map((label, i) => {
                     const month = i + 1;
                     const active = selectedMonths.includes(month);
-                    const byMoney = new Set(
-                      coveredMonthNumbers(
-                        dialogTarget.total2026,
-                        dialogTarget.overrideMonthNumbers,
-                      ),
-                    ).has(month);
+                    const status = previewAllocation[i]?.status;
+                    const byMoney = status === "full" || status === "partial";
                     return (
                       <button
                         key={month}
@@ -541,9 +539,10 @@ export default function HouseStatusClient({
                         onClick={() => toggleMonth(month)}
                         title={
                           byMoney
-                            ? `${label}: sudah tercakup uang nyata`
+                            ? `${label}: ${status === "full" ? "lunas" : "sebagian"} dari pembayaran`
                             : `${label}: ${active ? "ditanggung" : "belum"}`
                         }
+                        aria-pressed={active}
                         className={`rounded-lg px-1 py-1.5 text-[10px] font-bold uppercase transition ${
                           active
                             ? "bg-amber-400 text-amber-950 ring-2 ring-amber-500"
@@ -556,8 +555,8 @@ export default function HouseStatusClient({
                   })}
                 </div>
                 <p className="mt-1.5 text-[10px] text-gray-400">
-                  Bulan yang sudah tercakup uang nyata tampil redup. Tidak ada
-                  pilihan = penyesuaian dibatalkan.
+                  Pratinjau: pembayaran dialokasikan ke bulan yang tidak dipilih.
+                  Kosongkan semua pilihan untuk membatalkan penyesuaian.
                 </p>
               </div>
 

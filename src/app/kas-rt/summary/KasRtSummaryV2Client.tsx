@@ -160,12 +160,18 @@ export default function KasRtSummaryV2Client({
 
         {/* IPL Progress */}
         <div className="mt-4 animate-in delay-2">
-          <KasRtIplProgress
-            totalHouses={summary.iplCollection.totalHouses}
-            paidHouses={summary.iplCollection.paidHouses}
-            percentage={summary.iplCollection.percentage}
-            isLoading={isPending}
-          />
+          {summary.iplCollection ? (
+            <KasRtIplProgress
+              totalHouses={summary.iplCollection.totalHouses}
+              paidHouses={summary.iplCollection.paidHouses}
+              percentage={summary.iplCollection.percentage}
+              isLoading={isPending}
+            />
+          ) : (
+            <p className="mx-4 rounded-xl bg-white p-4 text-sm text-gray-600 shadow-sm">
+              Status IPL belum bisa dimuat. Ringkasan kas tetap tersedia.
+            </p>
+          )}
         </div>
 
         {/* Monthly Trend Chart */}

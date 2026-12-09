@@ -111,7 +111,7 @@ export interface IplCollection {
   totalHouses: number;
   paidHouses: number;
   percentage: number;
-  unpaidHouses: string[]; // Block numbers
+  unpaidHouses: string[]; // Legacy field; the community summary does not expose debtor blocks.
   /**
    * How many of `paidHouses` are settled purely by an active payment override
    * (no money received). These contribute to the paid count but to no total.
@@ -154,7 +154,8 @@ export interface KasRtSummaryResponse {
   selectedMonth: SelectedMonthData;
   previousMonth: PreviousMonthData;
   yearlyTrend: MonthlyData[];
-  iplCollection: IplCollection;
+  /** Null when household status could not be read; cash figures remain available. */
+  iplCollection: IplCollection | null;
   stats: QuickStats;
 }
 

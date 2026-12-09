@@ -33,12 +33,6 @@ interface KasRtExportButtonProps {
       income: number;
       expense: number;
     }>;
-    iplCollection: {
-      totalHouses: number;
-      paidHouses: number;
-      percentage: number;
-      unpaidHouses: string[];
-    };
     stats: {
       avgPerDay: number;
       bestDay: { date: string; amount: number };

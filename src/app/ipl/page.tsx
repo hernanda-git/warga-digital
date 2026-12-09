@@ -6,7 +6,8 @@
  * monthly payment status, and renders the client component.
  */
 
-import { requireAuth, getUserBlokRumah, fetchIplTransactions } from "./data";
+import { allocateIplMonths, totalIplReceipts } from "@/lib/kas-rt-ipl";
+import { requireAuth, getUserIplHouse, fetchIplTransactions, fetchIplOverrideMonths } from "./data";
 import IplPageClient from "./IplPageClient";
 
 const MONTH_NAMES = [
@@ -26,34 +27,27 @@ const MONTH_NAMES = [
 
 export default async function IplPage() {
   const session = await requireAuth();
-  const blokRumah = await getUserBlokRumah(session.userId);
-
-  // Fallback for users without a registered house
-  const effectiveBlok = blokRumah ?? "—";
-
-  // Fetch real transactions from Supabase when a house exists
-  const transactions = blokRumah ? await fetchIplTransactions(blokRumah) : [];
-
-  // Compute month payment status using step-by-step filling logic
-  // (same convention as kas-rt/house-status page)
-  const totalPaid = transactions.reduce((sum, tx) => sum + tx.amount, 0);
-  const monthlyAmount = 120000;
-  const completeMonths = Math.floor(totalPaid / monthlyAmount);
-  const remainder = totalPaid % monthlyAmount;
-
-  const months = MONTH_NAMES.map((name, index) => {
-    if (index < completeMonths) {
-      return { name, status: "full" as const };
-    } else if (index === completeMonths && remainder > 0) {
-      return { name, status: "partial" as const, remainder };
-    } else {
-      return { name, status: "unpaid" as const };
-    }
-  });
+  const house = await getUserIplHouse(session.userId);
+  const year = new Date().getFullYear();
+  const [transactions, overrideMonths] = house
+    ? await Promise.all([
+        fetchIplTransactions(house.blokRumah, year).catch(() => null),
+        fetchIplOverrideMonths(house.houseId, year).catch(() => null),
+      ])
+    : [[], []];
+  const totalPaid = transactions ? totalIplReceipts(transactions) : null;
+  const months = totalPaid === null || overrideMonths === null
+    ? null
+    : allocateIplMonths(totalPaid, overrideMonths).map((entry) => ({
+        ...entry,
+        name: MONTH_NAMES[entry.month - 1],
+      }));
 
   return (
     <IplPageClient
-      blokRumah={effectiveBlok}
+      blokRumah={house?.blokRumah ?? "—"}
+      year={year}
+      totalPaid={totalPaid}
       months={months}
       transactions={transactions}
     />

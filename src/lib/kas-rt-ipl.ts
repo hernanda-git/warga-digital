@@ -16,46 +16,42 @@ export const IPL_MONTHS_PER_YEAR = 12;
 /** A full year of IPL for one house. */
 export const IPL_ANNUAL_TARGET = IPL_MONTHLY_AMOUNT * IPL_MONTHS_PER_YEAR;
 
+// Receipt amounts are stored as NUMERIC(14,2). Round each receipt to integer
+// minor units before adding, so reading the same rows in a different order
+// does not move a house across the installment threshold.
+const MINOR_UNITS = 100;
+export function iplMinorUnits(amount: number | string): bigint {
+  const cents = Math.round(Number(amount) * MINOR_UNITS);
+  return Number.isSafeInteger(cents) ? BigInt(cents) : BigInt(0);
+}
+
+export function iplRupiah(cents: bigint): number {
+  return Number(cents) / MINOR_UNITS;
+}
+
+export function totalIplReceipts(receipts: readonly { amount: number | string }[]): number {
+  return iplRupiah(receipts.reduce((sum, { amount }) => sum + iplMinorUnits(amount), BigInt(0)));
+}
+
+function allocatableMinorUnits(amount: number): number {
+  // Amounts above the annual target cannot affect additional months. Bound
+  // before conversion so even totals larger than a safe integer stay settled.
+  return Math.round(Math.max(0, Math.min(amount, IPL_ANNUAL_TARGET)) * MINOR_UNITS) || 0;
+}
+
 /**
  * Number of fully-covered months implied by a rupiah amount.
  * Amounts below one installment count as zero complete months.
  */
-export function completeMonthsForAmount(amount: number): number {
-  if (!Number.isFinite(amount) || amount <= 0) return 0;
-  return Math.floor(amount / IPL_MONTHLY_AMOUNT);
+function completeMonthsForAmount(amount: number): number {
+  return Math.floor(allocatableMinorUnits(amount) / (IPL_MONTHLY_AMOUNT * MINOR_UNITS));
 }
 
 /** Remainder rupiah after the last complete month. */
-export function remainderForAmount(amount: number): number {
-  if (!Number.isFinite(amount) || amount <= 0) return 0;
-  return amount % IPL_MONTHLY_AMOUNT;
+function remainderForAmount(amount: number): number {
+  return (allocatableMinorUnits(amount) % (IPL_MONTHLY_AMOUNT * MINOR_UNITS)) / MINOR_UNITS;
 }
 
-/**
- * Effective covered months for a house, combining real money and override credit.
- *
- * `overrideMonths` is credited *on top of* whatever the real payments already
- * cover, capped at a full year. This is what makes a house read as "Lunas"
- * without any money having moved.
- */
-export function effectiveCoveredMonths(
-  realAmount: number,
-  overrideMonths: number,
-): number {
-  const fromMoney =
-    completeMonthsForAmount(realAmount) +
-    (remainderForAmount(realAmount) > 0 ? 1 : 0);
-  const credited = Number.isFinite(overrideMonths) ? Math.max(0, overrideMonths) : 0;
-  return Math.min(IPL_MONTHS_PER_YEAR, fromMoney + credited);
-}
-
-/** True when a house counts as settled for the year (money + override credit). */
-export function isHouseSettled(
-  realAmount: number,
-  overrideMonths: number,
-): boolean {
-  return effectiveCoveredMonths(realAmount, overrideMonths) >= IPL_MONTHS_PER_YEAR;
-}
 
 // ── Explicit calendar months ────────────────────────────────────────────────
 //
@@ -73,47 +69,62 @@ export function normalizeMonthNumbers(
   return Array.from(new Set(clean)).sort((a, b) => a - b);
 }
 
-/**
- * Months a house has covered, as explicit 1..12 numbers.
- *
- * Real money fills months sequentially from January (the card's existing
- * rule), then the override's named months are added on top — so a house can be
- * credited for NOV+DES while its money only covers part of the year.
- */
+/** Prefer explicit months, with a January-anchored fallback for legacy overrides. */
+export function resolveOverrideMonthNumbers(
+  months: readonly number[] | null | undefined,
+  count: number | null | undefined,
+): number[] {
+  const explicit = normalizeMonthNumbers(months);
+  if (explicit.length > 0 || !Number.isInteger(count) || !count || count < 0) {
+    return explicit;
+  }
+  return Array.from({ length: Math.min(count, IPL_MONTHS_PER_YEAR) }, (_, i) => i + 1);
+}
+
+export interface IplMonthAllocation {
+  month: number;
+  status: "full" | "partial" | "credited" | "unpaid";
+  paidAmount: number;
+}
+
+/** Allocate cash from January onward, skipping months already covered by an override. */
+export function allocateIplMonths(
+  realAmount: number,
+  overrideMonthNumbers: readonly number[] | null | undefined,
+): IplMonthAllocation[] {
+  const credited = new Set(normalizeMonthNumbers(overrideMonthNumbers));
+  let installments = completeMonthsForAmount(realAmount);
+  let remainder = remainderForAmount(realAmount);
+  return Array.from({ length: IPL_MONTHS_PER_YEAR }, (_, i) => {
+    const month = i + 1;
+    if (credited.has(month)) return { month, status: "credited", paidAmount: 0 };
+    if (installments > 0) {
+      installments--;
+      return { month, status: "full", paidAmount: IPL_MONTHLY_AMOUNT };
+    }
+    const paidAmount = remainder;
+    remainder = 0;
+    return { month, status: paidAmount > 0 ? "partial" : "unpaid", paidAmount };
+  });
+}
+
+/** Only complete installments and credited months are covered. */
 export function coveredMonthNumbers(
   realAmount: number,
   overrideMonthNumbers: readonly number[] | null | undefined,
 ): number[] {
-  const fromMoney =
-    completeMonthsForAmount(realAmount) +
-    (remainderForAmount(realAmount) > 0 ? 1 : 0);
-  const moneyMonths = Array.from(
-    { length: Math.min(fromMoney, IPL_MONTHS_PER_YEAR) },
-    (_, i) => i + 1,
-  );
-  return normalizeMonthNumbers([
-    ...moneyMonths,
-    ...normalizeMonthNumbers(overrideMonthNumbers),
-  ]);
+  return allocateIplMonths(realAmount, overrideMonthNumbers)
+    .filter(({ status }) => status === "full" || status === "credited")
+    .map(({ month }) => month);
 }
 
-/**
- * Months covered by an override but NOT by real money — the ones the UI must
- * render as "ditanggung penyesuaian" rather than as a payment.
- */
 export function overrideOnlyMonthNumbers(
   realAmount: number,
   overrideMonthNumbers: readonly number[] | null | undefined,
 ): number[] {
-  const fromMoney =
-    completeMonthsForAmount(realAmount) +
-    (remainderForAmount(realAmount) > 0 ? 1 : 0);
-  const moneySet = new Set(
-    Array.from({ length: Math.min(fromMoney, IPL_MONTHS_PER_YEAR) }, (_, i) => i + 1),
-  );
-  return normalizeMonthNumbers(overrideMonthNumbers).filter(
-    (m) => !moneySet.has(m),
-  );
+  return allocateIplMonths(realAmount, overrideMonthNumbers)
+    .filter(({ status }) => status === "credited")
+    .map(({ month }) => month);
 }
 
 /** True when the override (money + named months) covers the whole year. */

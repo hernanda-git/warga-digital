@@ -8,35 +8,35 @@ import {
   getMonthYearSeparator,
 } from "@/lib/kas-rt-utils";
 import type { TransactionItem } from "@/types/kas-rt";
+import { IPL_ANNUAL_TARGET, IPL_MONTHLY_AMOUNT, IPL_MONTHS_PER_YEAR, type IplMonthAllocation } from "@/lib/kas-rt-ipl";
 
-interface MonthStatus {
-  name: string;
-  status: "full" | "partial" | "unpaid";
-  remainder?: number;
-}
+type MonthStatus = IplMonthAllocation & { name: string };
 
 interface IplPageClientProps {
   blokRumah: string;
-  months: MonthStatus[];
-  transactions: TransactionItem[];
+  year: number;
+  totalPaid: number | null;
+  months: MonthStatus[] | null;
+  transactions: TransactionItem[] | null;
 }
 
 export default function IplPageClient({
   blokRumah,
+  year,
+  totalPaid,
   months,
   transactions,
 }: IplPageClientProps) {
   const router = useRouter();
 
-  const totalPaid = transactions.reduce((sum, tx) => sum + tx.amount, 0);
-  const paidCount = months.filter((m) => m.status === "full").length;
-  const targetAmount = 120000 * 12;
-  const percentage = Math.min(100, (totalPaid / targetAmount) * 100);
+  const coveredCount = months?.filter((m) => m.status === "full" || m.status === "credited").length ?? 0;
+  const partial = months?.find((m) => m.status === "partial")?.paidAmount ?? 0;
+  const percentage = ((coveredCount + partial / IPL_MONTHLY_AMOUNT) / IPL_MONTHS_PER_YEAR) * 100;
 
   // Build month separators for transactions
   const txElements: React.ReactNode[] = [];
   let lastMonthKey = "";
-  transactions.forEach((tx) => {
+  transactions?.forEach((tx) => {
     const txDate = new Date(tx.date);
     const currentKey = getMonthYearKey(txDate);
     if (currentKey !== lastMonthKey) {
@@ -95,7 +95,7 @@ export default function IplPageClient({
                 Total Dibayar
               </p>
               <p className="text-base font-extrabold text-white leading-tight">
-                {formatRupiah(totalPaid)}
+                {totalPaid === null ? "—" : formatRupiah(totalPaid)}
               </p>
             </div>
             <div className="rounded-xl bg-white/15 px-2 py-2 text-center backdrop-blur-sm">
@@ -103,18 +103,18 @@ export default function IplPageClient({
                 Bulan Lunas
               </p>
               <p className="text-base font-extrabold text-white leading-tight">
-                {paidCount}/12
+                {months === null ? "—" : `${coveredCount}/${IPL_MONTHS_PER_YEAR}`}
               </p>
             </div>
             <div className="rounded-xl bg-white/15 px-2 py-2 text-center backdrop-blur-sm">
               <p className="text-[10px] text-white/70 font-medium">Target</p>
               <p className="text-base font-extrabold text-white leading-tight">
-                {formatRupiah(targetAmount)}
+                {formatRupiah(IPL_ANNUAL_TARGET)}
               </p>
             </div>
           </div>
 
-          <div className="mt-4">
+          {months !== null && <div className="mt-4">
             <div className="h-2 bg-white/20 rounded-full overflow-hidden">
               <div
                 className="h-full bg-white transition-all duration-300"
@@ -122,9 +122,9 @@ export default function IplPageClient({
               />
             </div>
             <p className="text-xs text-white/70 mt-1 text-center">
-              {Math.round(percentage)}% Progres IPL 2026
+              {Math.floor(percentage)}% Progres IPL {year}
             </p>
-          </div>
+          </div>}
         </div>
       </section>
 
@@ -133,14 +133,20 @@ export default function IplPageClient({
         <h2 className="text-sm font-bold text-app-title mb-3">
           Status Bulanan
         </h2>
+        {months === null && (
+          <p className="text-sm text-app-body-muted">Status bulanan IPL belum bisa dimuat. Coba muat ulang.</p>
+        )}
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-          {months.map((month, index) => {
+          {months?.map((month) => {
             const getBadgeClass = () => {
               if (month.status === "full") {
                 return "bg-app-primary text-white border-2 border-app-primary";
               }
               if (month.status === "partial") {
                 return "bg-app-primary-muted text-app-title border-2 border-app-primary-muted";
+              }
+              if (month.status === "credited") {
+                return "bg-app-primary text-white border-2 border-dashed border-white";
               }
               return "bg-white border-2 border-gray-200 text-gray-400";
             };
@@ -149,17 +155,21 @@ export default function IplPageClient({
               if (month.status === "full") {
                 return `${month.name}: Lunas`;
               }
-              if (month.status === "partial" && month.remainder) {
-                return `${month.name}: Sebagian (${formatRupiah(month.remainder)})`;
+              if (month.status === "partial") {
+                return `${month.name}: Sebagian (${formatRupiah(month.paidAmount)})`;
+              }
+              if (month.status === "credited") {
+                return `${month.name}: Ditanggung penyesuaian`;
               }
               return `${month.name}: Belum bayar`;
             };
 
             return (
               <div
-                key={index}
+                key={month.month}
                 className={`flex items-center justify-center rounded-xl px-2 py-3 text-xs font-bold transition-colors ${getBadgeClass()}`}
                 title={getBadgeTitle()}
+                aria-label={getBadgeTitle()}
               >
                 {month.name.slice(0, 3).toUpperCase()}
               </div>
@@ -173,7 +183,9 @@ export default function IplPageClient({
         <h2 className="text-sm font-bold text-app-title mb-3">
           Riwayat Pembayaran
         </h2>
-        {transactions.length === 0 ? (
+        {transactions === null ? (
+          <p className="text-sm text-app-body-muted">Riwayat pembayaran belum bisa dimuat.</p>
+        ) : transactions.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-3xl bg-app-surface px-6 py-10 text-center shadow-[0_4px_16px_rgba(0,40,5,0.05)]">
             <span className="material-symbols-outlined text-4xl text-app-body-muted/30">
               receipt_long
