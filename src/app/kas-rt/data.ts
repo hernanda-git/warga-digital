@@ -5,6 +5,7 @@
  * Eliminates client-side hydration delay and HTTP overhead.
  */
 
+import { calendarDate, calendarDateString, getBusinessDate, type BusinessDate } from "@/lib/business-calendar";
 import { redirect } from "next/navigation";
 import { getSessionFromCookie } from "@/lib/auth/session";
 import { createServerClient } from "@/lib/supabase/server";
@@ -34,11 +35,6 @@ export async function requireAuth() {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function toDateInputValue(date: Date): string {
-  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return adjusted.toISOString().slice(0, 10);
-}
 
 function getCommunityNameFromDb(supabase: any): Promise<string> {
   return Promise.resolve("Warga Digital"); // fallback; override below
@@ -105,18 +101,17 @@ export async function fetchKasRtCategories(): Promise<KasRtCategory[]> {
 export async function fetchKasRtHero(): Promise<KasRtTotals | null> {
   try {
     const supabase = createServerClient();
-    const now = new Date();
-    const thisYear = now.getFullYear();
-    const thisMonthIndex = now.getMonth();
-    const thisMonthStartStr = toDateInputValue(
-      new Date(thisYear, thisMonthIndex, 1),
+    const { year: thisYear, month: thisMonth } = getBusinessDate();
+    const thisMonthStartStr = calendarDateString(
+      calendarDate(thisYear, thisMonth, 1),
     );
-    const prevMonthEnd = new Date(thisYear, thisMonthIndex, 0);
-    const prevMonthEndStr = toDateInputValue(prevMonthEnd);
-    const prevMonthStartStr = toDateInputValue(
-      new Date(thisYear, thisMonthIndex - 1, 1),
+    const prevMonthEnd = calendarDate(thisYear, thisMonth, 0);
+    const prevMonthEndStr = calendarDateString(prevMonthEnd);
+    const prevMonthStartStr = calendarDateString(
+      calendarDate(thisYear, thisMonth - 1, 1),
     );
     const prevMonthEndLabel = prevMonthEnd.toLocaleDateString("id-ID", {
+      timeZone: "UTC",
       day: "numeric",
       month: "short",
       year: "numeric",
@@ -336,10 +331,11 @@ export async function fetchKasRtTransactions(
 export async function fetchKasRtSummary(
   year: number,
   month: number,
+  now?: BusinessDate,
 ): Promise<KasRtSummaryResponse | null> {
   try {
     const { fetchKasRtSummaryData } = await import("@/lib/kas-rt-summary");
-    return fetchKasRtSummaryData({ year, month: month - 1 });
+    return fetchKasRtSummaryData({ year, month: month - 1, now });
   } catch {
     return null;
   }

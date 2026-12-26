@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BUSINESS_TIME_ZONE } from "@/lib/business-calendar";
 import { apiFetch } from "@/lib/api-client";
 import { toast } from "sonner";
 import {
   formatRupiah,
-  getMonthNameIndonesian,
   applyTemplate,
   getDefaultKasRtForm,
   findDuplicateTransactions,
@@ -13,8 +13,8 @@ import {
 import { NO_FILE_SELECTED_LABEL } from "@/lib/kas-rt-constants";
 
 function monthNameFromDate(dateStr: string): string {
-  if (!dateStr) return getMonthNameIndonesian(new Date());
-  return getMonthNameIndonesian(new Date(dateStr + "T00:00:00"));
+  if (!dateStr) return new Date().toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
+  return new Date(`${dateStr}T00:00:00Z`).toLocaleString("id-ID", { month: "long", timeZone: "UTC" });
 }
 
 import type {

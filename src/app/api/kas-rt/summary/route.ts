@@ -1,5 +1,6 @@
 "use server";
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
 import { fetchKasRtSummaryData } from "@/lib/kas-rt-summary";
@@ -15,11 +16,11 @@ export async function GET(request: Request) {
     const yearParam = url.searchParams.get("year");
     const monthParam = url.searchParams.get("month");
 
-    const now = new Date();
-    const targetYear = yearParam ? parseInt(yearParam, 10) : now.getFullYear();
+    const now = getBusinessDate();
+    const targetYear = yearParam ? parseInt(yearParam, 10) : now.year;
     const targetMonth = monthParam
       ? parseInt(monthParam, 10) - 1
-      : now.getMonth();
+      : now.month - 1;
 
     if (targetMonth < 0 || targetMonth > 11) {
       return NextResponse.json(
@@ -31,6 +32,7 @@ export async function GET(request: Request) {
     const summary = await fetchKasRtSummaryData({
       year: targetYear,
       month: targetMonth,
+      now,
     });
 
     if (!summary) {

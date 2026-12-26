@@ -2,7 +2,7 @@
 
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { Autocomplete, AutocompleteItem } from "@nextui-org/react";
-import { toDateInputValue } from "@/lib/kas-rt-utils";
+import { getDefaultFilterDates } from "@/lib/kas-rt-constants";
 import { applyFocusRing, clearFocusRing } from "@/lib/kas-rt-utils";
 import type { KasRtFilterState } from "@/types/kas-rt";
 
@@ -44,15 +44,12 @@ export function KasRtFilterSheet({
   if (!isOpen) return null;
 
   const handleReset = () => {
-    const defaultStart = toDateInputValue(
-      new Date(now.getFullYear(), now.getMonth(), 1),
-    );
+    const dates = getDefaultFilterDates(now);
     setFilterState({
       typeFilter: "all",
       categoryFilter: "",
       blockFilter: "",
-      startDate: defaultStart,
-      endDate: toDateInputValue(now),
+      ...dates,
     });
   };
 

@@ -35,6 +35,7 @@ function formatCurrency(value: number): string {
 
 function formatDateLabel(iso: string): string {
   return new Date(iso).toLocaleDateString("id-ID", {
+    timeZone: "UTC",
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -43,6 +44,7 @@ function formatDateLabel(iso: string): string {
 
 function formatDateShort(iso: string): string {
   return new Date(iso).toLocaleDateString("id-ID", {
+    timeZone: "UTC",
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -301,8 +303,7 @@ async function buildExcel(
   >();
 
   for (const row of rows) {
-    const date = new Date(row.date);
-    const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const monthKey = row.date.slice(0, 7);
     if (!monthlyData.has(monthKey)) {
       monthlyData.set(monthKey, []);
       monthlyStats.set(monthKey, { income: 0, expense: 0, count: 0 });

@@ -1,5 +1,6 @@
 "use server";
 
+import { BUSINESS_TIME_ZONE, getBusinessDate, getMonthBounds } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -8,7 +9,7 @@ import {
   DEFAULT_COMMUNITY_ID,
   ROLE_IDS_CAN_SUBMIT_KAS_RT,
 } from "@/lib/constants/seed-ids";
-import { getMonthNameIndonesian, applyTemplate } from "@/lib/kas-rt-utils";
+import { applyTemplate } from "@/lib/kas-rt-utils";
 import { notifyAllActiveUsers } from "@/lib/notifications";
 
 export async function POST(request: Request) {
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
       override?: boolean;
       title?: string;
       details?: string;
+      expected_date?: string; // Reviewed Jakarta posting date from the form
     };
 
     const blokRumah = body.blok_rumah?.trim() ?? "";
@@ -103,7 +105,20 @@ export async function POST(request: Request) {
       .eq("is_active", true)
       .maybeSingle();
 
-    const monthName = getMonthNameIndonesian(new Date());
+    const instant = new Date();
+    const period = getBusinessDate(instant);
+    // A stale form must never post an old title/description (or reuse a
+    // duplicate override) against a different posting date. Default-only
+    // callers may omit the snapshot; customised requests must confirm it.
+    if ((body.expected_date !== undefined && body.expected_date !== period.date) ||
+        (body.expected_date === undefined && (customTitle || customDetails || override))) {
+      return NextResponse.json({
+        code: "BUSINESS_DATE_CHANGED",
+        currentDate: period.date,
+        message: "Tanggal transaksi sudah berubah. Periksa kembali tanggal dan keterangan sebelum menyimpan.",
+      }, { status: 409 });
+    }
+    const monthName = instant.toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
     const titleTemplate = iplCategory?.title_template ?? "IPL Bulan {bulan}";
     const descTemplate =
       iplCategory?.desc_template ??
@@ -121,14 +136,13 @@ export async function POST(request: Request) {
     const title = customTitle || generatedTitle;
     const details = customDetails || generatedDetails;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = period.date;
 
     // ── Duplicate check ────────────────────────────────────────────────────
     if (!override) {
-      const currentYear = new Date().getFullYear();
-      const currentMonth = new Date().getMonth(); // 0-indexed
+      const bounds = getMonthBounds(period.year, period.month);
 
-      const { data: duplicates } = await supabase
+      const { data: duplicates, error: duplicateError } = await supabase
         .from("kas_rt_transactions")
         .select("id, title, amount, date")
         .eq("tenant_id", tenantId)
@@ -139,13 +153,17 @@ export async function POST(request: Request) {
         .is("deleted_at", null)
         .gte(
           "date",
-          `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}-01`,
+          bounds.start,
         )
         .lt(
           "date",
-          `${currentYear}-${String(currentMonth + 2).padStart(2, "0")}-01`,
+          bounds.nextStart,
         );
 
+      if (duplicateError) {
+        console.error("[kas-rt/transactions/ipl] Duplicate check failed:", duplicateError);
+        return NextResponse.json({ message: "Gagal memeriksa pembayaran IPL sebelumnya. Silakan coba lagi." }, { status: 503 });
+      }
       if (duplicates && duplicates.length > 0) {
         return NextResponse.json(
           {

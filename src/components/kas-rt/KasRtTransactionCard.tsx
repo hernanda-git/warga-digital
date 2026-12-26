@@ -90,7 +90,8 @@ export function KasRtTransactionCard({
         <div className="flex items-center gap-1">
           <CalendarDaysIcon className="h-3.5 w-3.5" aria-hidden />
           <span>
-            {new Date(tx.date).toLocaleDateString("id-ID", {
+            {new Date(`${tx.date}T00:00:00Z`).toLocaleDateString("id-ID", {
+              timeZone: "UTC",
               day: "numeric",
               month: "short",
               year: "numeric",

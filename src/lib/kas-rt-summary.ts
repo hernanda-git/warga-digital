@@ -3,6 +3,7 @@
  * Used by both the API route and server-side data fetching.
  */
 
+import { calendarDate, calendarDateString, getBusinessDate, type BusinessDate } from "@/lib/business-calendar";
 import { createServerClient } from "@/lib/supabase/server";
 import {
   DEFAULT_TENANT_ID,
@@ -12,19 +13,16 @@ import { allocateIplMonths } from "@/lib/kas-rt-ipl";
 import { fetchHouseStatusesWithOverrides } from "@/lib/kas-rt-house-status";
 import type { KasRtSummaryResponse } from "@/types/kas-rt";
 
-function toDateInputValue(date: Date): string {
-  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return adjusted.toISOString().slice(0, 10);
-}
-
 export interface FetchKasRtSummaryOptions {
   year: number;
   month: number; // 0-indexed
+  now?: BusinessDate;
 }
 
 export async function fetchKasRtSummaryData({
   year,
   month,
+  now = getBusinessDate(),
 }: FetchKasRtSummaryOptions): Promise<KasRtSummaryResponse | null> {
   const tenantId = DEFAULT_TENANT_ID;
   const communityId = DEFAULT_COMMUNITY_ID;
@@ -33,7 +31,6 @@ export async function fetchKasRtSummaryData({
     return null;
   }
 
-  const now = new Date();
   const targetYear = year;
   const targetMonth = month;
 
@@ -41,33 +38,35 @@ export async function fetchKasRtSummaryData({
     return null;
   }
 
-  const selectedMonthStart = new Date(targetYear, targetMonth, 1);
-  const selectedMonthEnd = new Date(targetYear, targetMonth + 1, 0);
-  const selectedMonthStartStr = toDateInputValue(selectedMonthStart);
-  const selectedMonthEndStr = toDateInputValue(selectedMonthEnd);
+  const selectedMonthStart = calendarDate(targetYear, targetMonth + 1, 1);
+  const selectedMonthEnd = calendarDate(targetYear, targetMonth + 2, 0);
+  const selectedMonthStartStr = calendarDateString(selectedMonthStart);
+  const selectedMonthEndStr = calendarDateString(selectedMonthEnd);
   const selectedMonthLabel = selectedMonthStart.toLocaleDateString("id-ID", {
+    timeZone: "UTC",
     month: "long",
     year: "numeric",
   });
 
-  const prevMonthStart = new Date(targetYear, targetMonth - 1, 1);
-  const prevMonthEnd = new Date(targetYear, targetMonth, 0);
-  const prevMonthStartStr = toDateInputValue(prevMonthStart);
-  const prevMonthEndStr = toDateInputValue(prevMonthEnd);
+  const prevMonthStart = calendarDate(targetYear, targetMonth, 1);
+  const prevMonthEnd = calendarDate(targetYear, targetMonth + 1, 0);
+  const prevMonthStartStr = calendarDateString(prevMonthStart);
+  const prevMonthEndStr = calendarDateString(prevMonthEnd);
   const prevMonthLabel = prevMonthStart.toLocaleDateString("id-ID", {
+    timeZone: "UTC",
     month: "long",
     year: "numeric",
   });
 
-  const isCurrentYear = targetYear === now.getFullYear();
-  const isFutureYear = targetYear > now.getFullYear();
+  const isCurrentYear = targetYear === now.year;
+  const isFutureYear = targetYear > now.year;
 
   let trendMonths: { year: number; month: number }[] = [];
 
   if (isFutureYear) {
     trendMonths = [];
   } else if (isCurrentYear) {
-    const currentMonth = now.getMonth();
+    const currentMonth = now.month - 1;
     for (let m = 0; m <= currentMonth; m++) {
       trendMonths.push({ year: targetYear, month: m });
     }
@@ -79,10 +78,12 @@ export async function fetchKasRtSummaryData({
 
   const supabase = createServerClient();
 
-  const trendStart = isFutureYear
-    ? selectedMonthEnd
-    : new Date(targetYear, 0, 1);
-  const trendStartStr = toDateInputValue(trendStart);
+  const yearStartStr = calendarDateString(calendarDate(targetYear, 1, 1));
+  // January's comparison needs the prior December, but yearlyTrend still
+  // groups only months belonging to the selected year.
+  const trendStartStr = isFutureYear
+    ? selectedMonthEndStr
+    : (prevMonthStartStr < yearStartStr ? prevMonthStartStr : yearStartStr);
 
   const [{ data: allTx, error: txError }, houseStatuses] = await Promise.all([
     supabase
@@ -209,11 +210,12 @@ export async function fetchKasRtSummaryData({
 
   const yearlyTrend: KasRtSummaryResponse["yearlyTrend"] = trendMonths.map(
     ({ year: y, month: m }) => {
-      const monthStart = new Date(y, m, 1);
-      const monthEnd = new Date(y, m + 1, 0);
-      const monthStartStr = toDateInputValue(monthStart);
-      const monthEndStr = toDateInputValue(monthEnd);
+      const monthStart = calendarDate(y, m + 1, 1);
+      const monthEnd = calendarDate(y, m + 2, 0);
+      const monthStartStr = calendarDateString(monthStart);
+      const monthEndStr = calendarDateString(monthEnd);
       const monthLabel = monthStart.toLocaleDateString("id-ID", {
+        timeZone: "UTC",
         month: "short",
       });
 

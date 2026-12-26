@@ -1,5 +1,6 @@
 "use server";
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
 
     const blokRumah = body.blok_rumah?.trim() ?? "";
     const amount = body.amount != null && Number.isFinite(body.amount) ? Number(body.amount) : NaN;
-    const year = body.year ?? new Date().getFullYear();
+    const year = body.year ?? getBusinessDate().year;
 
     // ── Validation ─────────────────────────────────────────────────────────
     if (!blokRumah) {

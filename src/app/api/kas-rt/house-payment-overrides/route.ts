@@ -1,5 +1,6 @@
 "use server";
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -96,7 +97,7 @@ export async function GET(request: Request) {
     const year =
       Number.isFinite(rawYear) && rawYear >= 2020 && rawYear <= 2100
         ? rawYear
-        : new Date().getFullYear();
+        : getBusinessDate().year;
 
     const includeRevoked = searchParams.get("include_revoked") === "true";
 
@@ -167,7 +168,7 @@ export async function POST(request: Request) {
       notes?: string;
     };
 
-    const year = body.year ?? new Date().getFullYear();
+    const year = body.year ?? getBusinessDate().year;
     if (!Number.isInteger(year) || year < 2020 || year > 2100) {
       return NextResponse.json({ message: "Tahun tidak valid." }, { status: 400 });
     }

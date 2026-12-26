@@ -37,7 +37,7 @@ export default function IplPageClient({
   const txElements: React.ReactNode[] = [];
   let lastMonthKey = "";
   transactions?.forEach((tx) => {
-    const txDate = new Date(tx.date);
+    const txDate = tx.date;
     const currentKey = getMonthYearKey(txDate);
     if (currentKey !== lastMonthKey) {
       txElements.push(
@@ -239,7 +239,8 @@ function IplTransactionCard({
       </div>
       <div className="mt-2 flex items-center gap-3 text-[10px] text-app-body-muted">
         <span>
-          {new Date(tx.date).toLocaleDateString("id-ID", {
+          {new Date(`${tx.date}T00:00:00Z`).toLocaleDateString("id-ID", {
+            timeZone: "UTC",
             day: "numeric",
             month: "short",
             year: "numeric",

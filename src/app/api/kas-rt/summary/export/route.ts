@@ -1,5 +1,6 @@
 "use server";
 
+import { calendarDate, calendarDateString } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -9,12 +10,6 @@ import {
 } from "@/lib/constants/seed-ids";
 import ExcelJS from "exceljs";
 import { PDFDocument, rgb } from "pdf-lib";
-
-// ── Helper: Convert Date to YYYY-MM-DD (timezone-aware) ────────────────────
-function toDateInputValue(date: Date): string {
-  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return adjusted.toISOString().slice(0, 10);
-}
 
 // ── POST /api/kas-rt/summary/export ─────────────────────────────────────────
 // Export summary data to PDF or Excel format
@@ -59,10 +54,10 @@ export async function POST(request: Request) {
     }
 
     // ── Calculate date boundaries ──────────────────────────────────────────
-    const targetMonth = month - 1; // Convert to 0-indexed
-    const selectedMonthStart = new Date(year, targetMonth, 1);
-    const selectedMonthEnd = new Date(year, targetMonth + 1, 0);
+    const selectedMonthStart = calendarDate(year, month, 1);
+    const selectedMonthEnd = calendarDate(year, month + 1, 0);
     const selectedMonthLabel = selectedMonthStart.toLocaleDateString("id-ID", {
+      timeZone: "UTC",
       month: "long",
       year: "numeric",
     });
@@ -70,8 +65,8 @@ export async function POST(request: Request) {
     const supabase = createServerClient();
 
     // ── Fetch transactions for the selected month only ──────────────────────
-    const selectedMonthStartStr = toDateInputValue(selectedMonthStart);
-    const selectedMonthEndStr = toDateInputValue(selectedMonthEnd);
+    const selectedMonthStartStr = calendarDateString(selectedMonthStart);
+    const selectedMonthEndStr = calendarDateString(selectedMonthEnd);
 
     const { data: selectedMonthTx, error: txError } = await supabase
       .from("kas_rt_transactions")
