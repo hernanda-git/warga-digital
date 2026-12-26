@@ -5,6 +5,7 @@
  * rendering to the client component.
  */
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import {
   requireAuth,
   fetchKasRtCommunityInfo,
@@ -15,7 +16,7 @@ import HouseStatusClient from "./HouseStatusClient";
 
 export default async function HouseStatusPage() {
   const session = await requireAuth();
-  const year = new Date().getFullYear();
+  const year = getBusinessDate().year;
 
   const [communityName, permissions] = await Promise.all([
     fetchKasRtCommunityInfo(),

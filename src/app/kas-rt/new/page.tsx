@@ -1,5 +1,6 @@
 "use client";
 
+import { BUSINESS_TIME_ZONE, getBusinessDate } from "@/lib/business-calendar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api-client";
@@ -7,7 +8,6 @@ import { PrimaryButton, PageLoader } from "@/components/ui";
 import {
   formatRupiah,
   parseAmountInput,
-  getMonthNameIndonesian,
   applyTemplate,
 } from "@/lib/kas-rt-utils";
 import { DEFAULT_INCOME_AMOUNT } from "@/lib/kas-rt-constants";
@@ -79,7 +79,9 @@ export default function KasRtNewPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
 
-  const monthName = useMemo(() => getMonthNameIndonesian(new Date()), []);
+  const displayNow = new Date();
+  const displayPeriod = getBusinessDate(displayNow);
+  const monthName = displayNow.toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
   const groupedHouses = useMemo(() => groupHousesByLetter(houses), [houses]);
 
   // ── Initial data fetch ──────────────────────────────────────────────────
@@ -286,7 +288,7 @@ export default function KasRtNewPage() {
         <div className="mb-6">
           <h1 className="text-2xl font-bold text-app-heading">Catat IPL</h1>
           <p className="mt-1 text-sm text-app-body-muted">
-            Bulan {monthName} {new Date().getFullYear()}
+            Bulan {monthName} {displayPeriod.year}
           </p>
         </div>
 
@@ -501,7 +503,8 @@ export default function KasRtNewPage() {
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-app-body-muted">Tanggal</span>
                       <span className="font-semibold text-app-heading">
-                        {new Date().toLocaleDateString("id-ID", {
+                        {displayNow.toLocaleDateString("id-ID", {
+                          timeZone: BUSINESS_TIME_ZONE,
                           day: "numeric",
                           month: "long",
                           year: "numeric",

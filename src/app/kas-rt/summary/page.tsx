@@ -3,6 +3,7 @@
  * Redesigned to match production UI specifications
  */
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { redirect } from "next/navigation";
 import { requireAuth, fetchKasRtSummary } from "../data";
 import KasRtSummaryV2Client from "./KasRtSummaryV2Client";
@@ -15,15 +16,15 @@ export default async function KasRtSummaryPage({ searchParams }: SummaryPageProp
   const session = await requireAuth();
   const params = await searchParams;
 
-  const now = new Date();
-  const year = params.year ? parseInt(params.year, 10) : now.getFullYear();
-  const month = params.month ? parseInt(params.month, 10) : now.getMonth() + 1;
+  const now = getBusinessDate();
+  const year = params.year ? parseInt(params.year, 10) : now.year;
+  const month = params.month ? parseInt(params.month, 10) : now.month;
 
   if (isNaN(year) || isNaN(month) || month < 1 || month > 12) {
     redirect("/kas-rt/summary");
   }
 
-  const summary = await fetchKasRtSummary(year, month);
+  const summary = await fetchKasRtSummary(year, month, now);
 
   if (!summary) {
     return (

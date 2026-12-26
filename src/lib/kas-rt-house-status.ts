@@ -13,6 +13,7 @@
  *   • So a house can read as "Lunas" while every cash figure stays truthful.
  */
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { createServerClient } from "@/lib/supabase/server";
 import {
   DEFAULT_TENANT_ID,
@@ -68,7 +69,7 @@ async function fetchIplReceipts(supabase: SupabaseClient, blocks: string[], year
 /** Shared annual IPL status for the house list, refetch API, and summary. */
 export async function fetchHouseStatusesWithOverrides(
   supabase: SupabaseClient,
-  { year = new Date().getFullYear() }: FetchHouseStatusesOptions = {},
+  { year = getBusinessDate().year }: FetchHouseStatusesOptions = {},
 ): Promise<HouseTransactionStatus[]> {
   const tenantId = DEFAULT_TENANT_ID;
   const communityId = DEFAULT_COMMUNITY_ID;

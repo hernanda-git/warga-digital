@@ -1,3 +1,4 @@
+import * as calendar from "../src/lib/business-calendar.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -18,7 +19,7 @@ function load(relative, aliases, globals = {}) {
   });
   const mod = { exports: {} };
   new Function("module", "exports", "require", ...Object.keys(globals), outputText)(mod, mod.exports,
-    (id) => Object.hasOwn(aliases, id) ? aliases[id] : require(id), ...Object.values(globals));
+    (id) => Object.hasOwn(aliases, id) ? aliases[id] : id === "@/lib/business-calendar" ? calendar : require(id), ...Object.values(globals));
   return mod.exports;
 }
 const credited = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -304,4 +305,171 @@ test("edit dialog has separate save and explicitly confirmed revoke actions", as
   await new Promise(setImmediate);
   assert.equal(calls[1][1].method, "DELETE");
   assert.equal(new URL(calls[1][0], "http://localhost").searchParams.get("version"), house.overrideVersion);
+});
+
+// Real entry points, isolated auth/data boundaries. Run this suite under both
+// UTC and Asia/Jakarta (and a negative-offset timezone) to catch host drift.
+const rolloverCases = [
+  ["2026-12-31T16:59:59.999Z", 2026, 12, "2026-12-31", 120_000],
+  ["2026-12-31T17:00:00.000Z", 2027, 1, "2027-01-01", 240_000],
+  ["2027-01-01T00:00:00.000Z", 2027, 1, "2027-01-01", 240_000],
+];
+const fixtureReceipts = [
+  { ...rows[0], id: "december", date: "2026-12-31", amount: 120_000 },
+  { ...rows[0], id: "january", date: "2027-01-01", amount: 240_000 },
+];
+const fixtureOverrides = [overrides[0], { ...overrides[0], id: "january-override", year: 2027, credited_months: 1, credited_month_numbers: [3] }];
+
+for (const [instant, year, month, date, amount] of rolloverCases) {
+  test(`Jakarta calendar agrees across resident, admin, summary and hero at ${instant}`, async () => {
+    const now = new Date(instant);
+    const fixedCalendar = { ...calendar, getBusinessDate: (value = now) => calendar.getBusinessDate(value) };
+    const aliases = { ...libAliases, "@/lib/business-calendar": fixedCalendar };
+    const period = calendar.getBusinessDate(now);
+    assert.deepEqual(period, { year, month, day: +date.slice(-2), date });
+    const db = fixtureDb({ kas_rt_transactions: fixtureReceipts, houses, house_payment_overrides: fixtureOverrides });
+    const houseLib = load("../src/lib/kas-rt-house-status.ts", aliases);
+    const defaultRows = await houseLib.fetchHouseStatusesWithOverrides(db);
+    assert.equal(defaultRows[0].total2026, amount);
+    assert.deepEqual(defaultRows[0].overrideMonthNumbers, year === 2026 ? credited : [3]);
+
+    const residentYears = [];
+    const { default: residentPage } = load("../src/app/ipl/page.tsx", { ...aliases,
+      "./data": { requireAuth: async () => ({ userId: "fixture-user" }), getUserIplHouse: async () => ({ houseId: "fixture-house", blokRumah: "O23" }),
+        fetchIplTransactions: async (_block, y) => { residentYears.push(y); return fixtureReceipts.filter(r => r.date.startsWith(`${y}-`)); },
+        fetchIplOverrideMonths: async (_id, y) => { residentYears.push(y); return fixtureOverrides.find(r => r.year === y).credited_month_numbers; } },
+      "./IplPageClient": { default: () => null },
+    });
+    const resident = (await residentPage()).props;
+    assert.equal(resident.year, year);
+    assert.equal(resident.totalPaid, amount);
+    assert.deepEqual(residentYears, [year, year]);
+
+    const { default: housePage } = load("../src/app/kas-rt/house-status/page.tsx", { ...aliases,
+      "../data": { requireAuth: async () => ({ userId: "fixture-manager" }), fetchKasRtCommunityInfo: async () => "Fixture", fetchKasRtPermissions: async () => ({ canSubmitTransaction: true }), fetchKasRtHouseStatuses: y => houseLib.fetchHouseStatusesWithOverrides(db, { year: y }) },
+      "./HouseStatusClient": { default: () => null },
+    });
+    const { props: admin } = await housePage();
+    assert.equal(admin.year, year);
+    assert.equal(admin.initialStatuses[0].total2026, amount);
+    const auth = { getSessionFromCookie: async () => ({ userId: "fixture-manager" }) };
+    const { GET: getHouses } = load("../src/app/api/kas-rt/house-statuses/route.ts", { ...aliases,
+      "@/lib/auth/session": auth, "@/app/kas-rt/data": { fetchKasRtPermissions: async () => ({ canSubmitTransaction: true }) },
+      "@/lib/supabase/server": { createServerClient: () => db }, "@/lib/kas-rt-house-status": houseLib,
+    });
+    const refetched = await getHouses(new Request("http://localhost/api/kas-rt/house-statuses"));
+    assert.equal(refetched.status, 200);
+    assert.deepEqual(await refetched.json(), admin.initialStatuses);
+    const historical = await getHouses(new Request("http://localhost/api/kas-rt/house-statuses?year=2026"));
+    assert.equal((await historical.json())[0].total2026, 120_000);
+
+    const summaryLib = load("../src/lib/kas-rt-summary.ts", { ...aliases, "@/lib/kas-rt-house-status": houseLib, "@/lib/supabase/server": { createServerClient: () => db } });
+    const { default: summaryPage } = load("../src/app/kas-rt/summary/page.tsx", { ...aliases,
+      "../data": { requireAuth: async () => ({ userId: "fixture-user" }), fetchKasRtSummary: (y, m, snapshot) => summaryLib.fetchKasRtSummaryData({ year: y, month: m - 1, now: snapshot }) },
+      "./KasRtSummaryV2Client": { default: () => null }, "next/navigation": { redirect: () => { throw new Error("unexpected redirect"); } },
+    });
+    const { props: summary } = await summaryPage({ searchParams: Promise.resolve({}) });
+    assert.equal(summary.year, year);
+    assert.equal(summary.month, month);
+    assert.equal(summary.summary.selectedMonth.income, amount);
+    assert.equal(summary.summary.yearlyTrend.at(-1).month, `${year}-${String(month).padStart(2, "0")}`);
+    const { GET: getSummary } = load("../src/app/api/kas-rt/summary/route.ts", { ...aliases, "@/lib/auth/session": auth, "@/lib/kas-rt-summary": summaryLib });
+    const response = await getSummary(new Request("http://localhost/api/kas-rt/summary"));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), summary.summary);
+    const explicitJanuary = await getSummary(new Request("http://localhost/api/kas-rt/summary?year=2027&month=1"));
+    const january = await explicitJanuary.json();
+    assert.equal(january.yearlyTrend.length, year === 2027 ? 1 : 0);
+    assert.equal(january.iplCollection.totalHouses, year === 2027 ? houses.length : 0);
+    const historicalSummary = await getSummary(new Request("http://localhost/api/kas-rt/summary?year=2026&month=12"));
+    assert.equal((await historicalSummary.json()).selectedMonth.income, 120_000);
+
+    const rpcCalls = [];
+    const { GET: getHero } = load("../src/app/api/kas-rt/hero/route.ts", { ...aliases, "@/lib/auth/session": auth,
+      "@/lib/supabase/server": { createServerClient: () => ({ rpc: async (_name, args) => { rpcCalls.push(args); return { data: [{}], error: null }; } }) },
+    });
+    assert.equal((await getHero()).status, 200);
+    assert.equal(rpcCalls[0].p_this_month_start, `${year}-${String(month).padStart(2, "0")}-01`);
+    assert.equal(rpcCalls[0].p_prev_month_end, year === 2027 ? "2026-12-31" : "2026-11-30");
+  });
+}
+
+test("date-only boundaries handle December, leap day and next-month start", () => {
+  assert.deepEqual(calendar.getMonthBounds(2026, 12), { start: "2026-12-01", end: "2026-12-31", nextStart: "2027-01-01" });
+  assert.deepEqual(calendar.getMonthBounds(2028, 2), { start: "2028-02-01", end: "2028-02-29", nextStart: "2028-03-01" });
+  assert.equal(calendar.getBusinessDate(new Date("2027-01-31T17:00:00Z")).date, "2027-02-01");
+});
+
+for (const [instant, year, month, date] of rolloverCases) {
+  test(`IPL create uses one calendar day and correct duplicate boundaries at ${instant}`, async () => {
+    const realDate = Date;
+    class FixedDate extends realDate {
+      constructor(...args) { super(...(args.length ? args : [instant])); }
+    }
+    const filters = [], inserted = [], notified = [];
+    const db = { from(table) {
+      let newRow;
+      const query = {
+        select: () => query, eq: () => query, in: () => query, is: () => query,
+        gte: (key, value) => { filters.push([key, ">=", value]); return query; },
+        lt: (key, value) => { filters.push([key, "<", value]); return query; },
+        maybeSingle: async () => ({ data: table === "tenant_users" ? { id: "member" } : null }),
+        insert: (value) => { assert.equal(table, "kas_rt_transactions"); inserted.push(value); newRow = value; return query; },
+        single: async () => ({ data: { ...newRow, id: "fixture-transaction" } }),
+        then: (resolve) => resolve({ data: table === "tenant_user_roles" ? [{ id: "role" }] : [] }),
+      };
+      return query;
+    } };
+    const { POST } = load("../src/app/api/kas-rt/transactions/ipl/route.ts", {
+      ...libAliases, "@/lib/supabase/server": { createServerClient: () => db },
+      "@/lib/auth/session": { getSessionFromCookie: async () => ({ userId: "fixture-manager" }) },
+      "@/lib/constants/seed-ids": { ...scope, ROLE_IDS_CAN_SUBMIT_KAS_RT: [4] },
+      "@/lib/kas-rt-utils": { applyTemplate: (template, vars) => template.replace(/\{bulan\}/g, vars.bulan).replace(/\{blok\}/g, vars.blok) },
+      "@/lib/notifications": { notifyAllActiveUsers: async (_db, notice) => notified.push(notice) },
+    }, { Date: FixedDate });
+    const response = await POST(new Request("http://localhost/api/kas-rt/transactions/ipl", { method: "POST", body: JSON.stringify({ blok_rumah: "O23", amount: 120_000 }) }));
+    assert.equal(response.status, 200);
+    assert.equal(inserted.length, 1);
+    assert.equal(inserted[0].date, date);
+    assert.equal(inserted[0].amount, 120_000);
+    assert.equal(inserted[0].title, `IPL Bulan ${month === 12 ? "Desember" : "Januari"}`);
+    assert.equal(notified[0].metadata.date, date);
+    assert.deepEqual(filters, [["date", ">=", `${year}-${String(month).padStart(2, "0")}-01`], ["date", "<", month === 12 ? "2027-01-01" : "2027-02-01"]]);
+  });
+}
+
+test("January adjustment and shadow defaults use Jakarta; explicit historical year remains unchanged", async () => {
+  const now = new Date("2026-12-31T17:00:00.000Z");
+  const fixedCalendar = { ...calendar, getBusinessDate: (value = now) => calendar.getBusinessDate(value) };
+  const writes = [], yearFilters = [];
+  const db = { from(table) {
+    let newRow;
+    const query = {
+      select: () => query, eq: (key, value) => { if (key === "year") yearFilters.push(value); return query; }, in: () => query, is: () => query, order: () => query,
+      limit: async () => ({ data: [{ id: "role" }] }),
+      maybeSingle: async () => ({ data: table === "tenant_users" ? { id: "member" } : table === "houses" ? { id: "fixture-house", blok_rumah: "O23" } : null }),
+      insert: (value) => { writes.push([table, value]); newRow = value; return query; },
+      single: async () => ({ data: { ...newRow, id: "fixture-record" } }),
+      then: (resolve) => resolve({ data: table === "tenant_user_roles" ? [{ id: "role" }] : [] }),
+    };
+    return query;
+  } };
+  const aliases = { ...libAliases, "@/lib/business-calendar": fixedCalendar,
+    "@/lib/supabase/server": { createServerClient: () => db }, "@/lib/auth/session": { getSessionFromCookie: async () => ({ userId: "fixture-manager" }) },
+    "@/lib/constants/seed-ids": { ...scope, ROLE_IDS_CAN_SUBMIT_KAS_RT: [4] }, "@/lib/notifications": { notifyAllActiveUsers: async () => {} },
+  };
+  const overridesRoute = load("../src/app/api/kas-rt/house-payment-overrides/route.ts", aliases);
+  const list = await overridesRoute.GET(new Request("http://localhost/api/kas-rt/house-payment-overrides"));
+  assert.equal((await list.json()).year, 2027);
+  const post = (route, path, body) => route.POST(new Request(`http://localhost/${path}`, { method: "POST", body: JSON.stringify(body) }));
+  const defaultOverride = { house_id: "fixture-house", credited_month_numbers: [1], reason: "KOREKSI", notes: "Synthetic fixture" };
+  assert.equal((await post(overridesRoute, "overrides", defaultOverride)).status, 200);
+  assert.equal((await post(overridesRoute, "overrides", { ...defaultOverride, year: 2026 })).status, 200);
+  assert.deepEqual(writes.filter(([table]) => table === "house_payment_overrides").map(([, row]) => row.year), [2027, 2026]);
+  assert.equal(writes.filter(([table]) => table === "kas_rt_transactions").length, 0);
+  assert.deepEqual(yearFilters, [2027, 2027, 2026]);
+  const shadowRoute = load("../src/app/api/kas-rt/transactions/shadow/route.ts", aliases);
+  assert.equal((await post(shadowRoute, "shadow", { blok_rumah: "O23", amount: 120_000 })).status, 200);
+  assert.equal((await post(shadowRoute, "shadow", { blok_rumah: "O23", amount: 120_000, year: 2026 })).status, 200);
+  assert.deepEqual(writes.filter(([table]) => table === "kas_rt_transactions").map(([, row]) => [row.date, row.amount, row.is_shadow]), [["2027-12-31", 120_000, true], ["2026-12-31", 120_000, true]]);
 });

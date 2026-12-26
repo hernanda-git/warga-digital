@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { getBusinessDate } from "@/lib/business-calendar";
 import { apiFetch } from "@/lib/api-client";
 import type { KasRtSummaryResponse, KasRtSummaryFilter } from "@/types/kas-rt";
 
@@ -40,10 +41,10 @@ export function useKasRtSummary({
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<KasRtSummaryFilter>(() => {
-    const now = new Date();
+    const now = getBusinessDate();
     return {
-      year: initialYear ?? now.getFullYear(),
-      month: initialMonth ?? now.getMonth() + 1, // Convert to 1-indexed
+      year: initialYear ?? now.year,
+      month: initialMonth ?? now.month,
     };
   });
 

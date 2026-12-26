@@ -6,6 +6,7 @@
  * monthly payment status, and renders the client component.
  */
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { allocateIplMonths, designatedIplAmounts, totalIplReceipts } from "@/lib/kas-rt-ipl";
 import { requireAuth, getUserIplHouse, fetchIplTransactions, fetchIplOverrideMonths } from "./data";
 import IplPageClient from "./IplPageClient";
@@ -28,7 +29,7 @@ const MONTH_NAMES = [
 export default async function IplPage() {
   const session = await requireAuth();
   const house = await getUserIplHouse(session.userId);
-  const year = new Date().getFullYear();
+  const year = getBusinessDate().year;
   const [transactions, overrideMonths] = house
     ? await Promise.all([
         fetchIplTransactions(house.blokRumah, year).catch(() => null),

@@ -3,6 +3,7 @@
  * All functions are pure and have no side effects
  */
 
+import { getBusinessDate } from "./business-calendar";
 import type { KasRtFormState } from "@/types/kas-rt";
 
 /**
@@ -131,7 +132,7 @@ export function getDefaultKasRtForm(now: Date): KasRtFormState {
     type: "income",
     categoryId: "",
     amount: "120000",
-    date: toDateInputValue(now),
+    date: getBusinessDate(now).date,
     reference: "",
     title: "",
     details: "",

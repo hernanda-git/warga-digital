@@ -1,5 +1,6 @@
 "use server";
 
+import { calendarDate, calendarDateString, getBusinessDate } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -8,12 +9,6 @@ import {
   DEFAULT_COMMUNITY_ID,
 } from "@/lib/constants/seed-ids";
 import type { KasRtTotals } from "@/types/kas-rt";
-
-// ── Helper: Convert Date to YYYY-MM-DD (timezone-aware) ────────────────────
-function toDateInputValue(date: Date): string {
-  const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return adjusted.toISOString().slice(0, 10);
-}
 
 // ── GET /api/kas-rt/hero ────────────────────────────────────────────────────
 //
@@ -40,26 +35,25 @@ export async function GET() {
     }
 
     // ── Calculate date boundaries (timezone-aware) ─────────────────────────
-    const now = new Date();
-    const thisYear = now.getFullYear();
-    const thisMonthIndex = now.getMonth();
+    const { year: thisYear, month: thisMonth } = getBusinessDate();
 
     // First day of this month (YYYY-MM-01)
-    const thisMonthStartStr = toDateInputValue(
-      new Date(thisYear, thisMonthIndex, 1),
+    const thisMonthStartStr = calendarDateString(
+      calendarDate(thisYear, thisMonth, 1),
     );
 
     // Last day of previous month
-    const prevMonthEnd = new Date(thisYear, thisMonthIndex, 0);
-    const prevMonthEndStr = toDateInputValue(prevMonthEnd);
+    const prevMonthEnd = calendarDate(thisYear, thisMonth, 0);
+    const prevMonthEndStr = calendarDateString(prevMonthEnd);
 
     // First day of previous month
-    const prevMonthStartStr = toDateInputValue(
-      new Date(thisYear, thisMonthIndex - 1, 1),
+    const prevMonthStartStr = calendarDateString(
+      calendarDate(thisYear, thisMonth - 1, 1),
     );
 
     // Previous month end label (Indonesian format)
     const prevMonthEndLabel = prevMonthEnd.toLocaleDateString("id-ID", {
+      timeZone: "UTC",
       day: "numeric",
       month: "short",
       year: "numeric",

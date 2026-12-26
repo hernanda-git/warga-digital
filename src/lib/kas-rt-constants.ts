@@ -2,7 +2,7 @@
  * Constants for Kas RT (Neighborhood Finance) module
  */
 
-import { toDateInputValue } from "./kas-rt-utils";
+import { getBusinessDate, getMonthBounds } from "./business-calendar";
 
 /**
  * Default amount for new income transactions
@@ -53,9 +53,10 @@ export const DOWNLOAD_FORMAT_OPTIONS = [
  * Get default filter dates for current month
  */
 export function getDefaultFilterDates(now: Date) {
+  const period = getBusinessDate(now);
   return {
-    startDate: toDateInputValue(new Date(now.getFullYear(), now.getMonth(), 1)),
-    endDate: toDateInputValue(now),
+    startDate: getMonthBounds(period.year, period.month).start,
+    endDate: period.date,
   };
 }
 

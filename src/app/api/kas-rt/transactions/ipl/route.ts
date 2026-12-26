@@ -1,5 +1,6 @@
 "use server";
 
+import { BUSINESS_TIME_ZONE, getBusinessDate, getMonthBounds } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -8,7 +9,7 @@ import {
   DEFAULT_COMMUNITY_ID,
   ROLE_IDS_CAN_SUBMIT_KAS_RT,
 } from "@/lib/constants/seed-ids";
-import { getMonthNameIndonesian, applyTemplate } from "@/lib/kas-rt-utils";
+import { applyTemplate } from "@/lib/kas-rt-utils";
 import { notifyAllActiveUsers } from "@/lib/notifications";
 
 export async function POST(request: Request) {
@@ -103,7 +104,9 @@ export async function POST(request: Request) {
       .eq("is_active", true)
       .maybeSingle();
 
-    const monthName = getMonthNameIndonesian(new Date());
+    const instant = new Date();
+    const period = getBusinessDate(instant);
+    const monthName = instant.toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
     const titleTemplate = iplCategory?.title_template ?? "IPL Bulan {bulan}";
     const descTemplate =
       iplCategory?.desc_template ??
@@ -121,12 +124,11 @@ export async function POST(request: Request) {
     const title = customTitle || generatedTitle;
     const details = customDetails || generatedDetails;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = period.date;
 
     // ── Duplicate check ────────────────────────────────────────────────────
     if (!override) {
-      const currentYear = new Date().getFullYear();
-      const currentMonth = new Date().getMonth(); // 0-indexed
+      const bounds = getMonthBounds(period.year, period.month);
 
       const { data: duplicates } = await supabase
         .from("kas_rt_transactions")
@@ -139,11 +141,11 @@ export async function POST(request: Request) {
         .is("deleted_at", null)
         .gte(
           "date",
-          `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}-01`,
+          bounds.start,
         )
         .lt(
           "date",
-          `${currentYear}-${String(currentMonth + 2).padStart(2, "0")}-01`,
+          bounds.nextStart,
         );
 
       if (duplicates && duplicates.length > 0) {

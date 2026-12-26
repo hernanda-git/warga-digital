@@ -1,5 +1,6 @@
 "use server";
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabase/server";
 import { getSessionFromCookie } from "@/lib/auth/session";
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
     const year =
       Number.isFinite(rawYear) && rawYear >= 2020 && rawYear <= 2100
         ? rawYear
-        : new Date().getFullYear();
+        : getBusinessDate().year;
 
     const supabase = createServerClient();
     const statuses = await fetchHouseStatusesWithOverrides(supabase, { year });
