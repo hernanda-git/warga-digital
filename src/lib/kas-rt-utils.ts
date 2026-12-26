@@ -69,8 +69,9 @@ export function formatAmountDisplay(value: string): string {
  * Format a date string (YYYY-MM-DD) to Indonesian format (e.g., "15 Apr 2026")
  */
 export function formatDateIndonesian(dateString: string): string {
-  const date = new Date(dateString + "T00:00:00"); // Ensure proper parsing
+  const date = new Date(`${dateString}T00:00:00Z`); // SQL DATE, not an instant
   return date.toLocaleDateString("id-ID", {
+    timeZone: "UTC",
     day: "numeric",
 
     month: "short",
@@ -96,9 +97,10 @@ export function getMonthNameIndonesian(date: Date): string {
  * Returns a month/year separator string in Indonesian format.
  * Example: "Maret 2026"
  */
-export function getMonthYearSeparator(date: Date): string {
-  const month = date.toLocaleString("id-ID", { month: "long" });
-  const year = date.getFullYear();
+export function getMonthYearSeparator(sqlDate: string): string {
+  const date = new Date(`${sqlDate}T00:00:00Z`);
+  const month = date.toLocaleString("id-ID", { month: "long", timeZone: "UTC" });
+  const year = date.getUTCFullYear();
   return `${month} ${year}`;
 }
 
@@ -106,10 +108,8 @@ export function getMonthYearSeparator(date: Date): string {
  * Returns a month/year key for grouping transactions.
  * Format: "YYYY-MM" for consistent grouping
  */
-export function getMonthYearKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
+export function getMonthYearKey(sqlDate: string): string {
+  return sqlDate.slice(0, 7);
 }
 
 /**
@@ -172,24 +172,23 @@ export function findDuplicateTransactions(
   excludeId?: string,
   formType?: "income" | "expense",
 ): { id: string; date: string; reference: string }[] {
-  const formMonth = new Date(formDate).getMonth();
-  const formYear = new Date(formDate).getFullYear();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(formDate)) return [];
+  const formMonthKey = getMonthYearKey(formDate);
   const formBlock = formReference.trim().toLowerCase();
 
   return transactions.filter((tx) => {
     if (excludeId && tx.id === excludeId) return false;
-    const d = new Date(tx.date);
+    const sameMonth = getMonthYearKey(tx.date) === formMonthKey;
 
     // For expense transactions, skip reference matching (only check date)
     if (formType === "expense") {
-      return d.getMonth() === formMonth && d.getFullYear() === formYear;
+      return sameMonth;
     }
 
     // For income transactions, check both reference and date
     return (
       (tx.reference ?? "").trim().toLowerCase() === formBlock &&
-      d.getMonth() === formMonth &&
-      d.getFullYear() === formYear
+      sameMonth
     );
   });
 }

@@ -78,10 +78,12 @@ export async function fetchKasRtSummaryData({
 
   const supabase = createServerClient();
 
-  const trendStart = isFutureYear
-    ? selectedMonthEnd
-    : calendarDate(targetYear, 1, 1);
-  const trendStartStr = calendarDateString(trendStart);
+  const yearStartStr = calendarDateString(calendarDate(targetYear, 1, 1));
+  // January's comparison needs the prior December, but yearlyTrend still
+  // groups only months belonging to the selected year.
+  const trendStartStr = isFutureYear
+    ? selectedMonthEndStr
+    : (prevMonthStartStr < yearStartStr ? prevMonthStartStr : yearStartStr);
 
   const [{ data: allTx, error: txError }, houseStatuses] = await Promise.all([
     supabase

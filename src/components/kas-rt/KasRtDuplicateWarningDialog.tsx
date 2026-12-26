@@ -67,7 +67,8 @@ export function KasRtDuplicateWarningDialog({
                   {tx.title}
                 </p>
                 <p className="text-[10px] text-app-body-muted">
-                  {new Date(tx.date).toLocaleDateString("id-ID", {
+                  {new Date(`${tx.date}T00:00:00Z`).toLocaleDateString("id-ID", {
+                    timeZone: "UTC",
                     day: "numeric",
                     month: "short",
                   })}

@@ -20,6 +20,7 @@ export async function POST(request: Request) {
       override?: boolean;
       title?: string;
       details?: string;
+      expected_date?: string; // Reviewed Jakarta posting date from the form
     };
 
     const blokRumah = body.blok_rumah?.trim() ?? "";
@@ -106,6 +107,17 @@ export async function POST(request: Request) {
 
     const instant = new Date();
     const period = getBusinessDate(instant);
+    // A stale form must never post an old title/description (or reuse a
+    // duplicate override) against a different posting date. Default-only
+    // callers may omit the snapshot; customised requests must confirm it.
+    if ((body.expected_date !== undefined && body.expected_date !== period.date) ||
+        (body.expected_date === undefined && (customTitle || customDetails || override))) {
+      return NextResponse.json({
+        code: "BUSINESS_DATE_CHANGED",
+        currentDate: period.date,
+        message: "Tanggal transaksi sudah berubah. Periksa kembali tanggal dan keterangan sebelum menyimpan.",
+      }, { status: 409 });
+    }
     const monthName = instant.toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
     const titleTemplate = iplCategory?.title_template ?? "IPL Bulan {bulan}";
     const descTemplate =
@@ -130,7 +142,7 @@ export async function POST(request: Request) {
     if (!override) {
       const bounds = getMonthBounds(period.year, period.month);
 
-      const { data: duplicates } = await supabase
+      const { data: duplicates, error: duplicateError } = await supabase
         .from("kas_rt_transactions")
         .select("id, title, amount, date")
         .eq("tenant_id", tenantId)
@@ -148,6 +160,10 @@ export async function POST(request: Request) {
           bounds.nextStart,
         );
 
+      if (duplicateError) {
+        console.error("[kas-rt/transactions/ipl] Duplicate check failed:", duplicateError);
+        return NextResponse.json({ message: "Gagal memeriksa pembayaran IPL sebelumnya. Silakan coba lagi." }, { status: 503 });
+      }
       if (duplicates && duplicates.length > 0) {
         return NextResponse.json(
           {

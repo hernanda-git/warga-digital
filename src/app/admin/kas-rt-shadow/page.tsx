@@ -1,5 +1,6 @@
 "use client";
 
+import { getBusinessDate } from "@/lib/business-calendar";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useCallback } from "react";
 import {
@@ -47,7 +48,7 @@ export default function AdminShadowTransactionsPage() {
   const [showForm, setShowForm] = useState(false);
   const [selectedBlok, setSelectedBlok] = useState("");
   const [amount, setAmount] = useState("");
-  const [year, setYear] = useState(new Date().getFullYear().toString());
+  const [year, setYear] = useState(() => getBusinessDate().year.toString());
   const [category, setCategory] = useState("IPL");
   const [customTitle, setCustomTitle] = useState("");
 

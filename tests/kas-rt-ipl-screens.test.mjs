@@ -372,6 +372,8 @@ for (const [instant, year, month, date, amount] of rolloverCases) {
     assert.equal(summary.year, year);
     assert.equal(summary.month, month);
     assert.equal(summary.summary.selectedMonth.income, amount);
+    assert.equal(summary.summary.previousMonth.income, year === 2027 ? 120_000 : 0);
+    if (year === 2027) assert.equal(summary.summary.selectedMonth.net - summary.summary.previousMonth.net, 120_000);
     assert.equal(summary.summary.yearlyTrend.at(-1).month, `${year}-${String(month).padStart(2, "0")}`);
     const { GET: getSummary } = load("../src/app/api/kas-rt/summary/route.ts", { ...aliases, "@/lib/auth/session": auth, "@/lib/kas-rt-summary": summaryLib });
     const response = await getSummary(new Request("http://localhost/api/kas-rt/summary"));
@@ -407,6 +409,7 @@ for (const [instant, year, month, date] of rolloverCases) {
       constructor(...args) { super(...(args.length ? args : [instant])); }
     }
     const filters = [], inserted = [], notified = [];
+    let duplicateError = false;
     const db = { from(table) {
       let newRow;
       const query = {
@@ -416,7 +419,7 @@ for (const [instant, year, month, date] of rolloverCases) {
         maybeSingle: async () => ({ data: table === "tenant_users" ? { id: "member" } : null }),
         insert: (value) => { assert.equal(table, "kas_rt_transactions"); inserted.push(value); newRow = value; return query; },
         single: async () => ({ data: { ...newRow, id: "fixture-transaction" } }),
-        then: (resolve) => resolve({ data: table === "tenant_user_roles" ? [{ id: "role" }] : [] }),
+        then: (resolve) => resolve({ data: table === "tenant_user_roles" ? [{ id: "role" }] : [], error: table === "kas_rt_transactions" && duplicateError ? { code: "fixture-db-error" } : null }),
       };
       return query;
     } };
@@ -435,6 +438,17 @@ for (const [instant, year, month, date] of rolloverCases) {
     assert.equal(inserted[0].title, `IPL Bulan ${month === 12 ? "Desember" : "Januari"}`);
     assert.equal(notified[0].metadata.date, date);
     assert.deepEqual(filters, [["date", ">=", `${year}-${String(month).padStart(2, "0")}-01`], ["date", "<", month === 12 ? "2027-01-01" : "2027-02-01"]]);
+    const call = (body) => POST(new Request("http://localhost/api/kas-rt/transactions/ipl", { method: "POST", body: JSON.stringify({ blok_rumah: "O23", amount: 120_000, ...body }) }));
+    const stale = await call({ expected_date: "2026-12-30", details: "Catatan lama", override: true });
+    assert.equal(stale.status, 409);
+    assert.deepEqual((await stale.json()).currentDate, date);
+    assert.equal(inserted.length, 1, "stale override must not insert");
+    assert.equal(notified.length, 1);
+    assert.equal((await call({ details: "Catatan tanpa tanggal review" })).status, 409);
+    duplicateError = true;
+    assert.equal((await call({ expected_date: date })).status, 503);
+    assert.equal(inserted.length, 1, "failed duplicate lookup must not insert");
+    assert.equal(notified.length, 1);
   });
 }
 
@@ -472,4 +486,60 @@ test("January adjustment and shadow defaults use Jakarta; explicit historical ye
   assert.equal((await post(shadowRoute, "shadow", { blok_rumah: "O23", amount: 120_000 })).status, 200);
   assert.equal((await post(shadowRoute, "shadow", { blok_rumah: "O23", amount: 120_000, year: 2026 })).status, 200);
   assert.deepEqual(writes.filter(([table]) => table === "kas_rt_transactions").map(([, row]) => [row.date, row.amount, row.is_shadow]), [["2027-12-31", 120_000, true], ["2026-12-31", 120_000, true]]);
+});
+
+test("resident receipt rendering and duplicate selection preserve SQL DATE in every host timezone", () => {
+  const utils = load("../src/lib/kas-rt-utils.ts", { "./business-calendar": calendar });
+  const source = [
+    { id: "dec", date: "2026-12-31", reference: "O23" },
+    { id: "jan1", date: "2027-01-01", reference: "O23" },
+    { id: "jan2", date: "2027-01-02", reference: "O23" },
+  ];
+  assert.deepEqual(utils.findDuplicateTransactions(source, "2027-01-01", "O23").map(row => row.id), ["jan1", "jan2"]);
+  assert.equal(utils.getMonthYearKey("2027-01-01"), "2027-01");
+  assert.equal(utils.getMonthYearSeparator("2027-01-01"), "Januari 2027");
+  const { default: View } = load("../src/app/ipl/IplPageClient.tsx", { ...libAliases, "@/lib/kas-rt-utils": utils, "next/navigation": { useRouter: () => ({ back() {} }) } });
+  const html = renderToStaticMarkup(createElement(View, { blokRumah: "O23", year: 2027, totalPaid: 240_000, months: [], transactions: [{ ...source[1], amount: 240_000, title: "IPL", details: "Fixture", category: "IPL" }] }));
+  assert.match(html, /Januari 2027/);
+  assert.match(html, /1 Jan 2027/);
+  assert.doesNotMatch(html, /31 Des 2026/);
+});
+
+test("IPL client requires deliberate date refresh, keeps manual notes and sends server-generated defaults omitted", async () => {
+  const utils = load("../src/lib/kas-rt-utils.ts", { "./business-calendar": calendar });
+  let clock = "2026-12-31T16:59:59.999Z";
+  class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [clock])); } }
+  let slot = 0;
+  const state = [], calls = [];
+  state[0] = [{ blok_rumah: "O23" }]; state[1] = false; state[3] = "O23";
+  const PrimaryButton = () => null;
+  const { default: View } = load("../src/app/kas-rt/new/page.tsx", {
+    ...libAliases, "@/lib/kas-rt-utils": utils,
+    react: {
+      useState: initial => { const i = slot++; if (!(i in state)) state[i] = typeof initial === "function" ? initial() : initial; return [state[i], action => { state[i] = typeof action === "function" ? action(state[i]) : action; }]; },
+      useMemo: fn => fn(), useCallback: fn => fn, useEffect: () => {}, useRef: initial => ({ current: initial }),
+    },
+    "next/navigation": { useRouter: () => ({ push() {}, back() {} }) },
+    "@/lib/api-client": { apiFetch: async (_url, req) => { calls.push(JSON.parse(req.body)); return calls.length === 1 ? Response.json({ code: "BUSINESS_DATE_CHANGED", currentDate: "2027-01-01", message: "Date changed" }, { status: 409 }) : Response.json({ id: "fixture" }); } },
+    "@/components/ui": { PrimaryButton, PageLoader: () => null },
+    "@/lib/kas-rt-constants": { DEFAULT_INCOME_AMOUNT: "120000" }, sonner: { toast: { error() {}, success() {} } },
+  }, { Date: FixedDate });
+  function render() { slot = 0; const nodes = []; function walk(node) { if (Array.isArray(node)) return node.forEach(walk); if (node && typeof node === "object" && node.props) { nodes.push(node); walk(node.props.children); } } walk(View()); return nodes; }
+  const initial = render();
+  assert.equal(initial.find(n => n.type === "textarea").props.value, "Pembayaran IPL untuk blok O23 periode Desember");
+  initial.find(n => n.type === "textarea").props.onChange({ target: { value: "Periode IPL: Desember; catatan manual" } });
+  clock = "2026-12-31T17:00:00.000Z";
+  render().find(n => n.type === PrimaryButton).props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls[0], { blok_rumah: "O23", amount: 120_000, override: false, expected_date: "2026-12-31", details: "Periode IPL: Desember; catatan manual" });
+  const stale = render();
+  assert.equal(stale.find(n => n.type === PrimaryButton).props.isDisabled, true);
+  assert.equal(stale.find(n => n.type === "textarea").props.value, "Periode IPL: Desember; catatan manual");
+  stale.find(n => n.type === "button" && n.props.children === "Perbarui tanggal transaksi").props.onClick();
+  const refreshed = render();
+  assert.equal(refreshed.find(n => n.type === "textarea").props.value, "Periode IPL: Desember; catatan manual");
+  assert.equal(refreshed.find(n => n.type === "input" && n.props.value === "IPL Bulan Januari").props.value, "IPL Bulan Januari");
+  refreshed.find(n => n.type === PrimaryButton).props.onPress();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls[1], { ...calls[0], expected_date: "2027-01-01" });
 });

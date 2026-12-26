@@ -68,8 +68,8 @@ export default function KasRtNewPage() {
   const [selectedBlok, setSelectedBlok] = useState<string>("");
   const [expandedLetter, setExpandedLetter] = useState<string | null>(null);
   const [amount, setAmount] = useState(DEFAULT_INCOME_AMOUNT);
-  const [customTitle, setCustomTitle] = useState("");
-  const [customDescription, setCustomDescription] = useState("");
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
+  const [descriptionOverride, setDescriptionOverride] = useState<string | null>(null);
   const [iplCategory, setIplCategory] = useState<KasRtCategory | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState<
@@ -79,7 +79,8 @@ export default function KasRtNewPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
 
-  const displayNow = new Date();
+  const [displayNow, setDisplayNow] = useState(() => new Date());
+  const [pendingBusinessDate, setPendingBusinessDate] = useState<string | null>(null);
   const displayPeriod = getBusinessDate(displayNow);
   const monthName = displayNow.toLocaleString("id-ID", { month: "long", timeZone: BUSINESS_TIME_ZONE });
   const groupedHouses = useMemo(() => groupHousesByLetter(houses), [houses]);
@@ -131,26 +132,17 @@ export default function KasRtNewPage() {
     });
   }, []);
 
-  // ── Regenerate title/description when blok changes ─────────────────────
+  // Derive automatic strings from the reviewed date; manual edits are kept
+  // separately so category loading or a date refresh cannot overwrite them.
+  const titleTemplate = iplCategory?.title_template ?? "IPL Bulan {bulan}";
+  const descTemplate = iplCategory?.desc_template ?? "Pembayaran IPL untuk blok {blok} periode {bulan}";
+  const vars = { bulan: monthName, blok: selectedBlok };
+  const customTitle = titleOverride ?? (selectedBlok ? applyTemplate(titleTemplate, vars) : "");
+  const customDescription = descriptionOverride ?? (selectedBlok ? applyTemplate(descTemplate, vars) : "");
 
   useEffect(() => {
-    if (!selectedBlok) {
-      setCustomTitle("");
-      setCustomDescription("");
-      return;
-    }
-    const titleTemplate = iplCategory?.title_template ?? "IPL Bulan {bulan}";
-    const descTemplate =
-      iplCategory?.desc_template ??
-      "Pembayaran IPL untuk blok {blok} periode {bulan}";
-    setCustomTitle(
-      applyTemplate(titleTemplate, { bulan: monthName, blok: selectedBlok }),
-    );
-    setCustomDescription(
-      applyTemplate(descTemplate, { bulan: monthName, blok: selectedBlok }),
-    );
-    scrollToReceipt();
-  }, [selectedBlok, iplCategory, monthName, scrollToReceipt]);
+    if (selectedBlok) scrollToReceipt();
+  }, [selectedBlok, scrollToReceipt]);
 
   // ── Amount helpers ─────────────────────────────────────────────────────
 
@@ -176,6 +168,10 @@ export default function KasRtNewPage() {
 
   const submitTransaction = useCallback(
     async (override: boolean) => {
+      if (pendingBusinessDate) {
+        toast.error("Perbarui dan periksa tanggal transaksi terlebih dahulu.");
+        return;
+      }
       if (!selectedBlok) {
         toast.error("Pilih blok rumah terlebih dahulu.");
         return;
@@ -195,8 +191,9 @@ export default function KasRtNewPage() {
             blok_rumah: selectedBlok,
             amount: amountNumber,
             override,
-            title: customTitle.trim() || undefined,
-            details: customDescription.trim() || undefined,
+            expected_date: displayPeriod.date,
+            title: titleOverride?.trim() || undefined,
+            details: descriptionOverride?.trim() || undefined,
           }),
         });
 
@@ -204,7 +201,16 @@ export default function KasRtNewPage() {
           const body = (await res.json().catch(() => ({}))) as {
             message?: string;
             duplicates?: DuplicateInfo[];
+            code?: string;
+            currentDate?: string;
           };
+          if (body.code === "BUSINESS_DATE_CHANGED" && body.currentDate) {
+            setPendingBusinessDate(body.currentDate);
+            setDuplicateWarning(null);
+            setPendingOverride(false);
+            toast.error(body.message ?? "Tanggal transaksi telah berubah.");
+            return;
+          }
           setDuplicateWarning(body.duplicates ?? []);
           setPendingOverride(true);
           toast.error(
@@ -230,7 +236,7 @@ export default function KasRtNewPage() {
         setIsSubmitting(false);
       }
     },
-    [selectedBlok, amount, customTitle, customDescription, router],
+    [selectedBlok, amount, titleOverride, descriptionOverride, displayPeriod.date, pendingBusinessDate, router],
   );
 
   const handleSubmit = useCallback(
@@ -254,8 +260,14 @@ export default function KasRtNewPage() {
   }, []);
 
   const handleSelectBlok = useCallback((blok: string) => {
+    if (blok !== selectedBlok) {
+      setTitleOverride(null);
+      setDescriptionOverride(null);
+      setDuplicateWarning(null);
+      setPendingOverride(false);
+    }
     setSelectedBlok(blok);
-  }, []);
+  }, [selectedBlok]);
 
   // ── Render ─────────────────────────────────────────────────────────────
 
@@ -463,7 +475,7 @@ export default function KasRtNewPage() {
                     <input
                       type="text"
                       value={customTitle}
-                      onChange={(e) => setCustomTitle(e.target.value)}
+                      onChange={(e) => setTitleOverride(e.target.value)}
                       placeholder="–"
                       className="w-full rounded-lg border border-app-border bg-app-surface-alt px-3 py-2 text-sm font-medium text-app-heading outline-none transition-colors focus:border-app-primary focus:ring-1 focus:ring-app-primary/20"
                     />
@@ -476,7 +488,7 @@ export default function KasRtNewPage() {
                     </label>
                     <textarea
                       value={customDescription}
-                      onChange={(e) => setCustomDescription(e.target.value)}
+                      onChange={(e) => setDescriptionOverride(e.target.value)}
                       placeholder="–"
                       rows={2}
                       className="w-full resize-none rounded-lg border border-app-border bg-app-surface-alt px-3 py-2 text-sm text-app-body outline-none transition-colors focus:border-app-primary focus:ring-1 focus:ring-app-primary/20"
@@ -564,10 +576,20 @@ export default function KasRtNewPage() {
       {/* ── Fixed Bottom Submit ──────────────────────────────────────── */}
       <div className="fixed bottom-0 left-0 right-0 z-20 border-t border-app-border bg-app-surface-alt/90 px-5 py-4 backdrop-blur-md">
         <div className="mx-auto max-w-[430px]">
+          {pendingBusinessDate && (
+            <div role="alert" className="mb-3 rounded-lg border border-app-border p-3 text-sm text-app-body">
+              <p>Tanggal telah berganti menjadi {pendingBusinessDate}. Periksa judul dan keterangan sebelum menyimpan ulang.</p>
+              <button type="button" className="mt-2 font-semibold text-app-primary" onClick={() => {
+                // The server's confirmed SQL date is a civil date, not a posting timestamp.
+                setDisplayNow(new Date(`${pendingBusinessDate}T00:00:00Z`));
+                setPendingBusinessDate(null);
+              }}>Perbarui tanggal transaksi</button>
+            </div>
+          )}
           <PrimaryButton
             type="submit"
             isLoading={isSubmitting}
-            isDisabled={!selectedBlok || !amount}
+            isDisabled={!selectedBlok || !amount || !!pendingBusinessDate}
             onPress={() =>
               void handleSubmit(
                 new Event("submit") as unknown as React.FormEvent,

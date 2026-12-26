@@ -124,7 +124,7 @@ export function KasRtTransactionList({
             let lastMonthYearKey = "";
 
             transactions.forEach((tx) => {
-              const txDate = new Date(tx.date);
+              const txDate = tx.date;
               const currentMonthYearKey = getMonthYearKey(txDate);
 
               // Insert month/year separator when month changes
