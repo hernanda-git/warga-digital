@@ -14,6 +14,7 @@ import {
 import { OtpInput } from "@/components/auth/otp-input";
 import { useAuthStore } from "@/stores/auth-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
+import { prototypeLoginDestination } from "@/app/prototype/design";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -86,7 +87,8 @@ export default function LoginPage() {
       setUser({ id: data.userId, fullName: data.fullName });
       setOnboardingCompleted(true);
       // Pending accounts go to the waiting room; approved accounts continue.
-      router.replace(data.approved === false ? "/pending" : "/landing");
+      const prototypeDestination = prototypeLoginDestination(new URLSearchParams(window.location.search).get("redirect"));
+      router.replace(data.approved === false ? "/pending" : prototypeDestination ?? "/landing");
     } catch {
       setError("Terjadi kesalahan. Coba lagi.");
     } finally {
